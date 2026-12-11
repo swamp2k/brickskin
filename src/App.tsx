@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Download,
-  FolderOpen,
   ImagePlus,
   Layers,
+  Menu,
 } from 'lucide-react';
 import {
   DEFAULT_TRANSFORM,
@@ -317,7 +317,7 @@ export function App() {
   };
 
   return (
-    <div className="flex h-full w-full flex-col bg-zinc-950 text-zinc-100">
+    <div className="flex h-full w-full flex-col bg-mat text-chalk">
       {/* Hidden batch photo input */}
       <input
         ref={fileInputRef}
@@ -328,30 +328,73 @@ export function App() {
         onChange={(e) => void handleImportFiles(e.target.files)}
       />
 
-      {/* Top Header */}
-      <header className="safe-top flex items-center justify-between border-b border-zinc-800 bg-zinc-950/95 px-3 py-2.5">
+      {/* Slim Single Top Bar */}
+      <header className="safe-top flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-slate-abs/95 px-2.5">
         <button
           type="button"
           onClick={() => setDrawerOpen(true)}
-          className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-1 hover:bg-zinc-900 active:scale-98"
+          className="flex min-w-0 max-w-[32%] items-center gap-1.5 rounded-lg px-2 py-1.5 text-chalk/90 transition hover:bg-keycap active:scale-95"
+          aria-label="Open projects"
+          title={activeProject?.name ?? 'Projects'}
         >
-          <FolderOpen className="h-5 w-5 shrink-0 text-amber-400" />
-          <span className="truncate text-sm font-semibold text-zinc-100">
+          <Menu className="h-4 w-4 shrink-0 text-muted-ink" />
+          <span className="hidden truncate text-xs font-medium sm:inline">
             {activeProject?.name ?? 'BrickSkin'}
           </span>
         </button>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={isImporting}
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 border border-zinc-800 active:scale-95 disabled:opacity-50"
-          >
-            <ImagePlus className="h-4 w-4 text-amber-400" />
-            <span>Import</span>
-          </button>
-        </div>
+        {/* Centered Mode Switcher Pill */}
+        <nav
+          aria-label="Workspace mode"
+          className="flex items-center rounded-xl bg-mat p-0.5 ring-1 ring-hairline"
+        >
+          {(
+            [
+              { id: 'editor', label: 'Studio', Icon: Layers },
+              { id: 'capture', label: 'Camera', Icon: Camera },
+              { id: 'export', label: 'Export', Icon: Download },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMode(id)}
+                className={`flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? 'bg-keycap text-chalk shadow-xs'
+                    : 'text-muted-ink hover:text-chalk'
+                }`}
+              >
+                <Icon
+                  className={`h-3.5 w-3.5 ${
+                    active && id === 'capture'
+                      ? 'text-brick'
+                      : active && id === 'editor'
+                        ? 'text-stud'
+                        : active
+                          ? 'text-reg'
+                          : ''
+                  }`}
+                />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <button
+          type="button"
+          disabled={isImporting}
+          onClick={() => fileInputRef.current?.click()}
+          className="flex items-center gap-1.5 rounded-lg bg-keycap px-2.5 py-1.5 text-xs font-medium text-chalk transition hover:bg-keycap-hover active:scale-95 disabled:opacity-40"
+          aria-label="Import photos"
+          title="Import photos"
+        >
+          <ImagePlus className="h-4 w-4 text-stud" />
+          <span className="hidden sm:inline">Import</span>
+        </button>
       </header>
 
       {/* Active Mode Content */}
@@ -401,34 +444,6 @@ export function App() {
           />
         )}
       </main>
-
-      {/* Bottom Mode Nav */}
-      <nav className="safe-bottom grid grid-cols-3 border-t border-zinc-800 bg-zinc-950 px-2 pt-1.5 pb-1.5 text-xs">
-        {(
-          [
-            { id: 'editor', label: 'Studio', Icon: Layers },
-            { id: 'capture', label: 'Camera', Icon: Camera },
-            { id: 'export', label: 'Export', Icon: Download },
-          ] as const
-        ).map(({ id, label, Icon }) => {
-          const active = mode === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setMode(id)}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 font-medium transition ${
-                active
-                  ? 'bg-amber-500/15 text-amber-400'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              <Icon className="h-5 w-5" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </nav>
 
       {/* Project Drawer */}
       <ProjectDrawer

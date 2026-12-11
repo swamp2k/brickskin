@@ -197,10 +197,10 @@ export function ExportView({
 
   if (frames.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-6 text-center text-zinc-400">
-        <Film className="mb-3 h-10 w-10 text-zinc-600" />
-        <p className="text-sm font-medium text-zinc-200">No frames to export yet</p>
-        <p className="mt-1 text-xs text-zinc-500">
+      <div className="flex flex-1 flex-col items-center justify-center bg-mat px-6 text-center text-muted-ink">
+        <Film className="mb-3 h-10 w-10 text-keycap-hover" />
+        <p className="text-sm font-semibold text-chalk">No frames to export yet</p>
+        <p className="mt-1.5 max-w-[260px] text-xs leading-relaxed text-muted-ink">
           Import photos or capture shots first, then come back here to render your MP4.
         </p>
       </div>
@@ -211,10 +211,10 @@ export function ExportView({
     progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0;
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4">
-      <div className="mx-auto max-w-lg space-y-4">
+    <div className="safe-bottom flex-1 overflow-y-auto bg-mat px-4 py-4">
+      <div className="mx-auto max-w-lg space-y-4 pb-6">
         {/* Preview or Rendered Video */}
-        <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-black">
+        <div className="overflow-hidden rounded-2xl border border-hairline bg-black">
           {videoUrl && result ? (
             <video
               src={videoUrl}
@@ -229,12 +229,12 @@ export function ExportView({
                 ref={previewCanvasRef}
                 className="max-h-full max-w-full object-contain"
               />
-              <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-mono text-zinc-300">
-                {outputSize.width}×{outputSize.height} · {is2x ? `${project.fps}→${outputFps}` : project.fps} fps
+              <span className="absolute bottom-2 left-2 rounded-lg bg-mat/85 px-2 py-0.5 font-mono text-[11px] tabular-nums text-chalk ring-1 ring-white/10">
+                {outputSize.width}×{outputSize.height} / {is2x ? `${project.fps}→${outputFps}` : project.fps} fps
               </span>
               {project.bakeOnion && (
-                <span className="absolute top-2 right-2 rounded-md bg-amber-500/90 px-2 py-0.5 text-[11px] font-bold text-zinc-950">
-                  Onion Trails Baked
+                <span className="absolute top-2 right-2 rounded-lg bg-stud px-2 py-0.5 text-[11px] font-semibold text-mat">
+                  Onion trails baked
                 </span>
               )}
             </div>
@@ -243,31 +243,31 @@ export function ExportView({
 
         {/* Summary metrics */}
         <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
-            <div className="text-[11px] text-zinc-400">Photos</div>
-            <div className="mt-0.5 font-mono text-base font-semibold text-zinc-100">
+          <div className="rounded-xl border border-hairline bg-slate-abs p-2.5">
+            <div className="text-[11px] text-muted-ink">Photos</div>
+            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-chalk">
               {frames.length}
             </div>
           </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
-            <div className="text-[11px] text-zinc-400">Output Frames</div>
-            <div className="mt-0.5 font-mono text-base font-semibold text-zinc-100">
+          <div className="rounded-xl border border-hairline bg-slate-abs p-2.5">
+            <div className="text-[11px] text-muted-ink">Output frames</div>
+            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-chalk">
               {outputFrameCount}
             </div>
           </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
-            <div className="text-[11px] text-zinc-400">Duration</div>
-            <div className="mt-0.5 font-mono text-base font-semibold text-amber-400">
+          <div className="rounded-xl border border-hairline bg-slate-abs p-2.5">
+            <div className="text-[11px] text-muted-ink">Duration</div>
+            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-stud">
               {durationSec.toFixed(1)}s
             </div>
           </div>
         </div>
 
         {/* Motion Smoothing (2x Blend / 2x Optical Flow) */}
-        <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3.5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <Sparkles className="h-4 w-4 text-amber-400" />
-            <span>Motion Smoothing</span>
+        <div className="space-y-2.5 rounded-2xl border border-hairline bg-slate-abs p-3.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-chalk">
+            <Sparkles className="h-4 w-4 text-reg" />
+            <span>Motion smoothing</span>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
             {SMOOTH_OPTIONS.map((opt) => (
@@ -275,17 +275,17 @@ export function ExportView({
                 key={opt.value}
                 type="button"
                 onClick={() => onUpdateProject({ smoothingMode: opt.value })}
-                className={`rounded-xl px-2 py-2 text-xs font-semibold transition ${
+                className={`rounded-xl px-2 py-2.5 text-xs font-semibold transition ${
                   smoothingMode === opt.value
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    ? 'bg-reg text-chalk'
+                    : 'bg-keycap text-muted-ink hover:text-chalk'
                 }`}
               >
                 {opt.label}
               </button>
             ))}
           </div>
-          <p className="text-[11px] text-zinc-400">
+          <p className="text-[11px] text-muted-ink">
             {SMOOTH_OPTIONS.find((o) => o.value === smoothingMode)?.hint}
           </p>
         </div>
@@ -296,54 +296,54 @@ export function ExportView({
           onClick={() => onUpdateProject({ bakeOnion: !project.bakeOnion })}
           className={`flex w-full items-center justify-between rounded-2xl border p-3.5 text-left transition ${
             project.bakeOnion
-              ? 'border-amber-500/60 bg-amber-500/10'
-              : 'border-zinc-800 bg-zinc-900/60'
+              ? 'border-stud/60 bg-stud/10'
+              : 'border-hairline bg-slate-abs'
           }`}
         >
           <div className="flex items-start gap-3">
             <Layers
               className={`mt-0.5 h-5 w-5 ${
-                project.bakeOnion ? 'text-amber-400' : 'text-zinc-500'
+                project.bakeOnion ? 'text-stud' : 'text-muted-ink'
               }`}
             />
             <div>
-              <div className="text-sm font-semibold text-zinc-100">
-                Bake onion-skin trails into video
+              <div className="text-sm font-semibold text-chalk">
+                Bake onion-skin trails
               </div>
-              <div className="text-xs text-zinc-400">
+              <div className="text-xs text-muted-ink">
                 {project.bakeOnion
-                  ? `${project.onion.prevCount} ghost frames · ${Math.round(
+                  ? `${project.onion.prevCount} ghosts / ${Math.round(
                       project.onion.opacity * 100,
-                    )}% opacity · ${project.onion.blendMode}`
+                    )}% opacity / ${project.onion.blendMode}`
                   : 'Off — export clean stop-motion frames'}
               </div>
             </div>
           </div>
           <span
-            className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
               project.bakeOnion
-                ? 'bg-amber-500 text-zinc-950'
-                : 'bg-zinc-800 text-zinc-400'
+                ? 'bg-stud text-mat'
+                : 'bg-keycap text-muted-ink'
             }`}
           >
-            {project.bakeOnion ? 'ON' : 'OFF'}
+            {project.bakeOnion ? 'On' : 'Off'}
           </span>
         </button>
 
         {/* Export Settings */}
-        <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3.5 text-xs">
+        <div className="space-y-3.5 rounded-2xl border border-hairline bg-slate-abs p-3.5 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-zinc-400">Resolution</span>
+            <span className="text-muted-ink">Resolution</span>
             <div className="flex gap-1.5">
               {(['720p', '1080p'] as const).map((res) => (
                 <button
                   key={res}
                   type="button"
                   onClick={() => setResolution(res)}
-                  className={`rounded-lg px-3 py-1.5 font-mono font-semibold ${
+                  className={`rounded-lg px-3 py-1.5 font-mono font-semibold transition ${
                     resolution === res
-                      ? 'bg-amber-500 text-zinc-950'
-                      : 'bg-zinc-800 text-zinc-300'
+                      ? 'bg-chalk text-mat'
+                      : 'bg-keycap text-muted-ink hover:text-chalk'
                   }`}
                 >
                   {res}
@@ -353,7 +353,7 @@ export function ExportView({
           </div>
 
           <div className="flex items-center justify-between gap-3">
-            <span className="text-zinc-400">Frame Rate</span>
+            <span className="text-muted-ink">Frame rate</span>
             <input
               type="range"
               min={1}
@@ -362,23 +362,23 @@ export function ExportView({
               onChange={(e) => onUpdateProject({ fps: Number(e.target.value) })}
               className="flex-1"
             />
-            <span className="w-12 text-right font-mono font-semibold text-zinc-100">
+            <span className="w-12 text-right font-mono font-semibold tabular-nums text-chalk">
               {project.fps} fps
             </span>
           </div>
 
           <div className="flex items-center justify-between">
-            <span className="text-zinc-400">Aspect</span>
+            <span className="text-muted-ink">Aspect</span>
             <div className="flex gap-1">
               {ASPECT_OPTIONS.map((ar) => (
                 <button
                   key={ar}
                   type="button"
                   onClick={() => onUpdateProject({ aspectRatio: ar })}
-                  className={`rounded-md px-2 py-1 font-mono ${
+                  className={`rounded-lg px-2 py-1.5 font-mono transition ${
                     project.aspectRatio === ar
-                      ? 'bg-zinc-700 text-amber-300'
-                      : 'bg-zinc-800 text-zinc-400'
+                      ? 'bg-chalk font-semibold text-mat'
+                      : 'bg-keycap text-muted-ink hover:text-chalk'
                   }`}
                 >
                   {ar}
@@ -390,31 +390,31 @@ export function ExportView({
 
         {/* Error */}
         {error && (
-          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
+          <div className="rounded-xl border border-brick/50 bg-brick/10 px-3.5 py-2.5 text-xs text-chalk">
             {error}
           </div>
         )}
 
         {/* Render Action / Progress */}
         {rendering ? (
-          <div className="space-y-2 rounded-2xl border border-amber-500/40 bg-zinc-900 p-4">
+          <div className="space-y-2.5 rounded-2xl border border-hairline bg-slate-abs p-4">
             <div className="flex items-center justify-between text-xs">
-              <span className="flex items-center gap-2 font-medium text-amber-300">
-                <Loader2 className="h-4 w-4 animate-spin" />
+              <span className="flex items-center gap-2 font-medium text-chalk">
+                <Loader2 className="h-4 w-4 animate-spin text-stud" />
                 {progress.status || 'Preparing…'}
               </span>
-              <span className="font-mono text-zinc-300">{pct}%</span>
+              <span className="font-mono tabular-nums text-muted-ink">{pct}%</span>
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
+            <div className="h-2 overflow-hidden rounded-full bg-keycap">
               <div
-                className="h-full bg-amber-500 transition-all"
+                className="h-full bg-brick transition-all"
                 style={{ width: `${pct}%` }}
               />
             </div>
             <button
               type="button"
               onClick={() => abortRef.current?.abort()}
-              className="mt-1 flex w-full items-center justify-center gap-1 rounded-lg bg-zinc-800 py-2 text-xs font-medium text-zinc-300"
+              className="mt-1 flex w-full items-center justify-center gap-1 rounded-xl bg-keycap py-2 text-xs font-medium text-chalk"
             >
               <X className="h-3.5 w-3.5" />
               Cancel
@@ -424,20 +424,20 @@ export function ExportView({
           <button
             type="button"
             onClick={() => void handleRender()}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-500 py-3.5 text-sm font-bold text-zinc-950 shadow-lg shadow-amber-500/20 active:scale-98"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-brick py-3.5 text-sm font-semibold text-chalk shadow-lg shadow-brick/25 transition active:scale-[0.98]"
           >
             <Film className="h-5 w-5" />
-            {result ? 'Render Again' : 'Render MP4 Video'}
+            {result ? 'Render again' : 'Render MP4 video'}
           </button>
         )}
 
         {/* Save / Share buttons once rendered */}
         {result && videoUrl && !rendering && (
-          <div className="space-y-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-3.5">
+          <div className="space-y-2.5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-3.5">
             <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
               <CheckCircle2 className="h-4 w-4" />
               <span>
-                Ready ({(result.blob.size / (1024 * 1024)).toFixed(2)} MB ·{' '}
+                Ready ({(result.blob.size / (1024 * 1024)).toFixed(2)} MB /{' '}
                 {result.extension.toUpperCase()})
               </span>
             </div>
@@ -445,7 +445,7 @@ export function ExportView({
               <button
                 type="button"
                 onClick={() => void handleShare()}
-                className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-zinc-950 active:scale-95"
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-2.5 text-xs font-semibold text-mat active:scale-95"
               >
                 <Share2 className="h-4 w-4" />
                 Save / Share
@@ -453,7 +453,7 @@ export function ExportView({
               <button
                 type="button"
                 onClick={handleDownload}
-                className="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-800 py-2.5 text-xs font-semibold text-zinc-100 active:scale-95"
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-keycap py-2.5 text-xs font-semibold text-chalk active:scale-95"
               >
                 <Download className="h-4 w-4" />
                 Download

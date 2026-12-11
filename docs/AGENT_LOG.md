@@ -33,3 +33,13 @@
   - Added Vitest unit tests for stabilize, deflicker, and optical flow midpoint synthesis.
 - **Next steps**:
   - Test Auto-Stabilize, Auto-Deflicker, and 2x Optical Flow export on real Lego shoots at `https://brickskin.pages.dev`.
+
+## 2026-12-11 — Pocket Brick Desk Portrait UI Redesign
+- **Agent**: Antigravity
+- **Summary of changes**:
+  - Replaced the 6-bar vertical stack with a 3-bar portrait layout (slim top bar with centered `Studio | Camera | Export` pill, compact single-row filmstrip, and bottom thumb tool dock).
+  - Moved tool controls (`Onion`, `Align`, `Smooth`, `Timing`) into an on-demand slide-up overlay sheet so the Lego stage keeps ~68% of vertical portrait height and never jumps when opening tools.
+  - Floated the transport pill (`Prev`, `Play`, `Next`) over the bottom of the stage and moved per-frame actions (`Move`, `Hold`, `Duplicate`, `Delete`) into a tap-on-active-thumbnail popover in `Filmstrip.tsx`.
+  - Applied the functional stop-motion palette (`#121417` cutting mat, `#1D2025` ABS slate, `#2A2F37` keycap, `#E1362B` brick red for transport/shutter, `#F5C518` stud yellow for onion/selection, `#2F80ED` reg blue for align/smooth) and `Space Grotesk` + `JetBrains Mono` typography across `index.html`, `src/index.css`, `App.tsx`, `EditorView.tsx`, `Filmstrip.tsx`, `CaptureView.tsx`, `ExportView.tsx`, and `ProjectDrawer.tsx`.
+- **Next steps**:
+  - Preview on a physical phone in portrait and verify thumb ergonomics and touch-drag alignment.

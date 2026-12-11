@@ -42,40 +42,40 @@ export function ProjectDrawer({
         className="fixed inset-0 bg-black/70 backdrop-blur-xs"
         onClick={onClose}
       />
-      <aside className="relative z-10 flex h-full w-80 max-w-[85vw] flex-col border-r border-zinc-800 bg-zinc-950 safe-top safe-bottom">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
-          <div className="flex items-center gap-2 font-semibold text-zinc-100">
-            <Film className="h-5 w-5 text-amber-400" />
+      <aside className="safe-top safe-bottom relative z-10 flex h-full w-80 max-w-[85vw] flex-col border-r border-hairline bg-slate-abs">
+        <div className="flex items-center justify-between border-b border-hairline px-4 py-3">
+          <div className="flex items-center gap-2 font-semibold text-chalk">
+            <Film className="h-5 w-5 text-stud" />
             <span>Projects</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            className="rounded-lg p-1.5 text-muted-ink hover:bg-keycap hover:text-chalk"
             aria-label="Close projects"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleCreate} className="flex gap-2 border-b border-zinc-800 p-3">
+        <form onSubmit={handleCreate} className="flex gap-2 border-b border-hairline p-3">
           <input
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="New project name…"
-            className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-hairline bg-mat px-3 py-2 text-sm text-chalk placeholder:text-muted-ink focus:border-stud focus:outline-none"
           />
           <button
             type="submit"
-            className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-zinc-950 active:scale-95"
+            className="flex items-center gap-1 rounded-xl bg-stud px-3.5 py-2 text-sm font-semibold text-mat active:scale-95"
           >
             <Plus className="h-4 w-4" />
             New
           </button>
         </form>
 
-        <div className="flex-1 overflow-y-auto p-2">
+        <div className="flex-1 overflow-y-auto p-2.5">
           {projects.map((p) => {
             const isActive = p.id === activeProjectId;
             const isEditing = editingId === p.id;
@@ -84,8 +84,8 @@ export function ProjectDrawer({
                 key={p.id}
                 className={`mb-1.5 flex items-center gap-2 rounded-xl border px-3 py-2.5 transition ${
                   isActive
-                    ? 'border-amber-500/60 bg-amber-500/10'
-                    : 'border-zinc-800/80 bg-zinc-900/50 hover:bg-zinc-900'
+                    ? 'border-stud/60 bg-stud/10'
+                    : 'border-hairline bg-mat/60 hover:bg-keycap/60'
                 }`}
               >
                 {isEditing ? (
@@ -101,11 +101,11 @@ export function ProjectDrawer({
                       autoFocus
                       value={editValue}
                       onChange={(e) => setEditValue(e.target.value)}
-                      className="min-w-0 flex-1 rounded border border-amber-500 bg-zinc-950 px-2 py-1 text-sm text-zinc-100 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-stud bg-mat px-2 py-1 text-sm text-chalk focus:outline-none"
                     />
                     <button
                       type="submit"
-                      className="rounded bg-amber-500 p-1 text-zinc-950"
+                      className="rounded-lg bg-stud p-1.5 text-mat"
                       aria-label="Save name"
                     >
                       <Check className="h-4 w-4" />
@@ -124,11 +124,11 @@ export function ProjectDrawer({
                     }}
                     className="min-w-0 flex-1 text-left"
                   >
-                    <div className="truncate text-sm font-medium text-zinc-100">
+                    <div className="truncate text-sm font-medium text-chalk">
                       {p.name}
                     </div>
-                    <div className="text-xs text-zinc-500">
-                      {p.fps} fps · {new Date(p.updatedAt).toLocaleDateString()}
+                    <div className="font-mono text-[11px] tabular-nums text-muted-ink">
+                      {p.fps} fps / {new Date(p.updatedAt).toLocaleDateString()}
                     </div>
                   </button>
                 )}
@@ -141,7 +141,7 @@ export function ProjectDrawer({
                         setEditingId(p.id);
                         setEditValue(p.name);
                       }}
-                      className="rounded px-1.5 py-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                      className="rounded-lg px-2 py-1 text-xs text-muted-ink hover:bg-keycap hover:text-chalk"
                     >
                       Rename
                     </button>
@@ -153,7 +153,7 @@ export function ProjectDrawer({
                             onDelete(p.id);
                           }
                         }}
-                        className="rounded p-1.5 text-zinc-500 hover:bg-red-500/15 hover:text-red-400"
+                        className="rounded-lg p-1.5 text-muted-ink hover:bg-brick/15 hover:text-brick"
                         aria-label={`Delete ${p.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -166,8 +166,8 @@ export function ProjectDrawer({
           })}
         </div>
 
-        <div className="border-t border-zinc-800 px-4 py-3 text-xs text-zinc-500">
-          All photos stay 100% local in your browser (IndexedDB).
+        <div className="border-t border-hairline px-4 py-3 text-xs text-muted-ink">
+          All photos stay local in your browser (IndexedDB).
         </div>
       </aside>
     </div>

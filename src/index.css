@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+@theme {
+  --color-mat: #121417;
+  --color-slate-abs: #1D2025;
+  --color-keycap: #2A2F37;
+  --color-keycap-hover: #353B45;
+  --color-hairline: #2B3038;
+  --color-chalk: #F4F3EE;
+  --color-muted-ink: #9BA3AE;
+  --color-brick: #E1362B;
+  --color-stud: #F5C518;
+  --color-reg: #2F80ED;
+
+  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 @layer base {
   html,
   body,
@@ -8,6 +24,9 @@
     height: 100dvh;
     overflow: hidden;
     overscroll-behavior: none;
+    background-color: var(--color-mat);
+    color: var(--color-chalk);
+    font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
   }
 }
@@ -20,9 +39,54 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Custom sleek range slider for mobile touch */
+/* Tactile hardware-style range slider */
 input[type="range"] {
-  accent-color: #f59e0b;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-keycap);
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--color-chalk);
+  border: 2px solid var(--color-mat);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--color-chalk);
+  border: 2px solid var(--color-mat);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+.range-stud::-webkit-slider-thumb {
+  background: var(--color-stud);
+}
+.range-stud::-moz-range-thumb {
+  background: var(--color-stud);
+}
+
+.range-reg::-webkit-slider-thumb {
+  background: var(--color-reg);
+}
+.range-reg::-moz-range-thumb {
+  background: var(--color-reg);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 .no-scrollbar::-webkit-scrollbar {

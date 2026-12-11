@@ -18,6 +18,7 @@ import {
   SkipForward,
   Sparkles,
   Sun,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -103,7 +104,7 @@ export function EditorView({
     cacheRef.current = new FrameBitmapCache(36);
   }
 
-  const [toolTab, setToolTab] = useState<ToolTab>('onion');
+  const [activeTool, setActiveTool] = useState<ToolTab | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [nudgeStep, setNudgeStep] = useState<1 | 5>(1);
   const [renderTick, setRenderTick] = useState(0);
@@ -221,7 +222,7 @@ export function EditorView({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (toolTab !== 'align' || !activeFrame || isPlaying) return;
+    if (activeTool !== 'align' || !activeFrame || isPlaying) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       startX: e.clientX,
@@ -250,40 +251,60 @@ export function EditorView({
     dragRef.current = null;
   };
 
+  const toggleTool = (id: ToolTab) => {
+    setIsPlaying(false);
+    setActiveTool((cur) => (cur === id ? null : id));
+  };
+
+  const hasTransform = Boolean(
+    activeFrame &&
+      (activeFrame.transform.dx !== 0 ||
+        activeFrame.transform.dy !== 0 ||
+        activeFrame.transform.rotation !== 0 ||
+        activeFrame.transform.scale !== 1),
+  );
+  const hasDeflicker = Boolean(
+    activeFrame &&
+      activeFrame.exposureGain !== undefined &&
+      activeFrame.exposureGain !== 1,
+  );
+
   if (frames.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
-          <Layers className="h-8 w-8" />
+      <div className="flex flex-1 flex-col items-center justify-center bg-mat px-6 text-center">
+        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-hairline bg-slate-abs text-stud">
+          <Layers className="h-7 w-7" />
         </div>
-        <h2 className="text-lg font-semibold text-zinc-100">Ready for your Lego shoot</h2>
-        <p className="mt-1.5 max-w-xs text-sm text-zinc-400">
-          Import a batch of photos from your camera roll or jump straight into live onion-skin capture.
+        <h2 className="text-xl font-semibold tracking-tight text-chalk">
+          Start your brick-film
+        </h2>
+        <p className="mt-2 max-w-[260px] text-sm leading-relaxed text-muted-ink">
+          Bring in a batch of photos or open the live camera with onion-skinning.
         </p>
 
         {isImporting && importProgress && (
-          <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-300">
+          <div className="mt-5 rounded-xl border border-stud/40 bg-stud/10 px-4 py-2 text-xs font-medium text-stud">
             {importProgress}
           </div>
         )}
 
-        <div className="mt-6 flex w-full max-w-xs flex-col gap-3">
+        <div className="mt-7 flex w-full max-w-xs flex-col gap-3">
           <button
             type="button"
             disabled={isImporting}
             onClick={onImportClick}
-            className="flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-amber-500/20 active:scale-98 disabled:opacity-50"
+            className="flex items-center justify-center gap-2 rounded-xl bg-stud px-5 py-3.5 text-sm font-semibold text-mat transition active:scale-[0.98] disabled:opacity-50"
           >
             <ImagePlus className="h-5 w-5" />
-            Import Photos
+            Import photos
           </button>
           <button
             type="button"
             onClick={onGoCapture}
-            className="flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 px-5 py-3.5 text-sm font-semibold text-zinc-100 active:scale-98"
+            className="flex items-center justify-center gap-2 rounded-xl border border-hairline bg-slate-abs px-5 py-3.5 text-sm font-semibold text-chalk transition hover:bg-keycap active:scale-[0.98]"
           >
-            <Camera className="h-5 w-5 text-amber-400" />
-            Open Live Camera
+            <Camera className="h-5 w-5 text-brick" />
+            Open live camera
           </button>
         </div>
       </div>
@@ -291,435 +312,432 @@ export function EditorView({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {/* Stage Canvas */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black p-2">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-mat">
+      {/* Stage Canvas — takes the lion's share of portrait height */}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center bg-mat px-2 pt-2 pb-16">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className={`max-h-full max-w-full rounded-lg object-contain shadow-2xl ${
-            toolTab === 'align' && !isPlaying ? 'cursor-grab touch-none active:cursor-grabbing' : ''
+          className={`max-h-full max-w-full rounded-lg object-contain shadow-2xl ring-1 ring-white/5 ${
+            activeTool === 'align' && !isPlaying
+              ? 'cursor-grab touch-none active:cursor-grabbing'
+              : ''
           }`}
         />
 
-        {/* Top-left info pill */}
-        <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-mono text-zinc-200 backdrop-blur-xs">
+        {/* Quiet top-left readout */}
+        <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 rounded-lg bg-mat/80 px-2.5 py-1 font-mono text-[11px] tabular-nums text-chalk/90 ring-1 ring-white/10 backdrop-blur-xs">
           <span>{project.fps} fps</span>
-          <span className="text-zinc-500">·</span>
+          <span className="text-muted-ink/60">/</span>
           <span>{totalDuration.toFixed(1)}s</span>
-          {project.onion.enabled && !isPlaying && (
-            <>
-              <span className="text-zinc-500">·</span>
-              <span className="text-amber-400">
-                Onion {Math.round(project.onion.opacity * 100)}%
-              </span>
-            </>
-          )}
+          <span className="text-muted-ink/60">/</span>
+          <span className="text-muted-ink">
+            {activeIndex + 1}/{frames.length}
+          </span>
         </div>
 
         {/* Align drag hint */}
-        {toolTab === 'align' && !isPlaying && (
-          <div className="pointer-events-none absolute top-3 right-3 rounded-full bg-sky-500/20 border border-sky-400/40 px-2.5 py-1 text-[11px] font-medium text-sky-300 backdrop-blur-xs">
-            Drag photo to align
+        {activeTool === 'align' && !isPlaying && (
+          <div className="pointer-events-none absolute top-3 right-3 rounded-lg bg-reg/20 px-2.5 py-1 text-[11px] font-medium text-chalk ring-1 ring-reg/50 backdrop-blur-xs">
+            Drag stage to nudge
           </div>
         )}
 
-        {isImporting && importProgress && (
-          <div className="absolute inset-x-4 bottom-3 rounded-xl bg-zinc-900/95 border border-amber-500/50 px-3 py-2 text-center text-xs font-medium text-amber-300">
-            {importProgress}
+        {/* Processing / Import status toast */}
+        {(processingStatus || (isImporting && importProgress)) && (
+          <div className="pointer-events-none absolute top-12 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-hairline bg-slate-abs/95 px-3.5 py-1.5 text-xs font-medium text-chalk shadow-xl backdrop-blur-md">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-stud" />
+            <span className="whitespace-nowrap">
+              {processingStatus ?? importProgress}
+            </span>
           </div>
         )}
-      </div>
 
-      {/* Transport + Tool Tabs */}
-      <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-950 px-3 py-2">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setIsPlaying(false);
-              onSelectFrame(Math.max(0, activeIndex - 1));
-            }}
-            className="rounded-lg bg-zinc-900 p-2 text-zinc-300 active:bg-zinc-800"
-            aria-label="Previous frame"
-          >
-            <SkipBack className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsPlaying((p) => !p)}
-            className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-zinc-950 active:scale-95"
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-          >
-            {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            <span>{isPlaying ? 'Pause' : 'Play'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setIsPlaying(false);
-              onSelectFrame(Math.min(frames.length - 1, activeIndex + 1));
-            }}
-            className="rounded-lg bg-zinc-900 p-2 text-zinc-300 active:bg-zinc-800"
-            aria-label="Next frame"
-          >
-            <SkipForward className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="flex items-center rounded-lg bg-zinc-900 p-0.5 text-xs">
-          {(
-            [
-              { id: 'onion', label: 'Onion', Icon: Layers },
-              { id: 'align', label: 'Align', Icon: Move },
-              { id: 'smooth', label: 'Smooth', Icon: Sparkles },
-              { id: 'timing', label: 'Timing', Icon: Gauge },
-            ] as const
-          ).map(({ id, label, Icon }) => (
+        {/* Floating Transport Pill — sits cleanly at bottom of stage */}
+        {!activeTool && (
+          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-hairline bg-slate-abs/90 p-1.5 shadow-xl backdrop-blur-md">
             <button
-              key={id}
               type="button"
-              onClick={() => setToolTab(id)}
-              className={`flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition ${
-                toolTab === id
-                  ? 'bg-zinc-800 text-amber-400'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
+              onClick={() => {
+                setIsPlaying(false);
+                onSelectFrame(Math.max(0, activeIndex - 1));
+              }}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-keycap text-chalk transition hover:bg-keycap-hover active:scale-95"
+              aria-label="Previous frame"
             >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
+              <SkipBack className="h-4 w-4" />
             </button>
-          ))}
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={() => setIsPlaying((p) => !p)}
+              className={`flex h-10 items-center gap-1.5 rounded-full px-5 text-xs font-semibold transition active:scale-95 ${
+                isPlaying
+                  ? 'bg-chalk text-mat'
+                  : 'bg-brick text-chalk shadow-md shadow-brick/30'
+              }`}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+            >
+              {isPlaying ? (
+                <Pause className="h-4 w-4 fill-current" />
+              ) : (
+                <Play className="h-4 w-4 fill-current" />
+              )}
+              <span>{isPlaying ? 'Pause' : 'Play'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsPlaying(false);
+                onSelectFrame(Math.min(frames.length - 1, activeIndex + 1));
+              }}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-keycap text-chalk transition hover:bg-keycap-hover active:scale-95"
+              aria-label="Next frame"
+            >
+              <SkipForward className="h-4 w-4" />
+            </button>
+          </div>
+        )}
 
-      {/* Tool Panel */}
-      <div className="border-t border-zinc-800/80 bg-zinc-900/60 px-3 py-2.5 text-xs">
-        {toolTab === 'onion' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-3">
+        {/* On-Demand Slide-Up Tool Sheet — overlays bottom of stage without shrinking it */}
+        {activeTool && (
+          <div className="absolute inset-x-2.5 bottom-2 z-20 rounded-2xl border border-hairline bg-slate-abs/95 p-3.5 text-xs shadow-2xl backdrop-blur-md">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-xs font-semibold text-chalk">
+                {activeTool === 'onion' && 'Onion skin'}
+                {activeTool === 'align' && 'Frame alignment'}
+                {activeTool === 'smooth' && 'Auto-smooth'}
+                {activeTool === 'timing' && 'Playback & aspect'}
+              </span>
               <button
                 type="button"
-                onClick={() => onUpdateOnion({ enabled: !project.onion.enabled })}
-                className={`rounded-lg px-3 py-1.5 font-semibold transition ${
-                  project.onion.enabled
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-400'
-                }`}
+                onClick={() => setActiveTool(null)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-keycap text-muted-ink hover:text-chalk active:scale-95"
+                aria-label="Close tool panel"
               >
-                Onion {project.onion.enabled ? 'ON' : 'OFF'}
+                <X className="h-4 w-4" />
               </button>
-
-              <div className="flex flex-1 items-center gap-2">
-                <span className="text-zinc-400">Opacity</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(project.onion.opacity * 100)}
-                  onChange={(e) =>
-                    onUpdateOnion({ opacity: Number(e.target.value) / 100, enabled: true })
-                  }
-                  className="flex-1"
-                />
-                <span className="w-9 text-right font-mono text-zinc-200">
-                  {Math.round(project.onion.opacity * 100)}%
-                </span>
-              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                <span className="mr-1 text-zinc-400">Ghosts:</span>
-                {[1, 2, 3, 4, 5].map((n) => (
+            {activeTool === 'onion' && (
+              <div className="space-y-3.5">
+                <div className="flex items-center gap-3">
                   <button
-                    key={n}
                     type="button"
-                    onClick={() => onUpdateOnion({ prevCount: n, enabled: true })}
-                    className={`h-7 w-7 rounded-md font-mono font-semibold ${
-                      project.onion.prevCount === n
-                        ? 'bg-amber-500 text-zinc-950'
-                        : 'bg-zinc-800 text-zinc-300'
+                    onClick={() => onUpdateOnion({ enabled: !project.onion.enabled })}
+                    className={`rounded-xl px-3.5 py-2 font-semibold transition active:scale-95 ${
+                      project.onion.enabled
+                        ? 'bg-stud text-mat'
+                        : 'bg-keycap text-muted-ink'
                     }`}
                   >
-                    {n}
+                    {project.onion.enabled ? 'On' : 'Off'}
                   </button>
-                ))}
-              </div>
 
-              <div className="flex items-center gap-1">
-                {BLEND_MODES.map((m) => (
-                  <button
-                    key={m.value}
-                    type="button"
-                    onClick={() => onUpdateOnion({ blendMode: m.value, enabled: true })}
-                    className={`rounded-md px-2 py-1 font-medium ${
-                      project.onion.blendMode === m.value
-                        ? 'bg-zinc-700 text-amber-300'
-                        : 'bg-zinc-800/80 text-zinc-400'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+                  <div className="flex flex-1 items-center gap-2.5">
+                    <span className="text-muted-ink">Opacity</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(project.onion.opacity * 100)}
+                      onChange={(e) =>
+                        onUpdateOnion({ opacity: Number(e.target.value) / 100, enabled: true })
+                      }
+                      className="range-stud flex-1"
+                    />
+                    <span className="w-9 text-right font-mono tabular-nums text-chalk">
+                      {Math.round(project.onion.opacity * 100)}%
+                    </span>
+                  </div>
+                </div>
 
-        {toolTab === 'align' && activeFrame && (
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* D-pad */}
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => nudge({ dx: -nudgeStep })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-amber-500 active:text-zinc-950"
-                  aria-label="Nudge left"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => nudge({ dy: -nudgeStep })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-amber-500 active:text-zinc-950"
-                  aria-label="Nudge up"
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => nudge({ dy: nudgeStep })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-amber-500 active:text-zinc-950"
-                  aria-label="Nudge down"
-                >
-                  <ArrowDown className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => nudge({ dx: nudgeStep })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-amber-500 active:text-zinc-950"
-                  aria-label="Nudge right"
-                >
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNudgeStep((s) => (s === 1 ? 5 : 1))}
-                  className="ml-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-amber-400"
-                >
-                  {nudgeStep}px
-                </button>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-ink">Ghosts</span>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => onUpdateOnion({ prevCount: n, enabled: true })}
+                        className={`h-8 w-8 rounded-lg font-mono font-semibold transition active:scale-95 ${
+                          project.onion.prevCount === n
+                            ? 'bg-stud text-mat'
+                            : 'bg-keycap text-chalk'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
 
-              {/* Rotate & Zoom */}
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => nudge({ rotation: -0.5 })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-zinc-700"
-                  aria-label="Rotate left"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => nudge({ rotation: 0.5 })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-zinc-700"
-                  aria-label="Rotate right"
-                >
-                  <RotateCw className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => nudge({ scale: -0.01 })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-zinc-700"
-                  aria-label="Zoom out"
-                >
-                  <ZoomOut className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => nudge({ scale: 0.01 })}
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 active:bg-zinc-700"
-                  aria-label="Zoom in"
-                >
-                  <ZoomIn className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="font-mono text-zinc-400">
-                X:{activeFrame.transform.dx} Y:{activeFrame.transform.dy} ·{' '}
-                {activeFrame.transform.rotation.toFixed(1)}° ·{' '}
-                {Math.round(activeFrame.transform.scale * 100)}%
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateFrameTransform(activeFrame.id, { ...DEFAULT_TRANSFORM })
-                  }
-                  className="rounded-md bg-zinc-800 px-2 py-1 text-zinc-300"
-                >
-                  Reset
-                </button>
-                {activeIndex < frames.length - 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onApplyTransformToFollowing(activeIndex, activeFrame.transform);
-                      setAppliedToast(true);
-                      window.setTimeout(() => setAppliedToast(false), 1800);
-                    }}
-                    className="rounded-md bg-sky-500/20 border border-sky-500/40 px-2 py-1 font-medium text-sky-300 active:scale-95"
-                  >
-                    {appliedToast ? 'Applied!' : 'Apply to following'}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {toolTab === 'smooth' && (
-          <div className="space-y-2.5">
-            {processingStatus && (
-              <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-amber-300">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>{processingStatus}</span>
+                  <div className="flex items-center gap-1">
+                    {BLEND_MODES.map((m) => (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => onUpdateOnion({ blendMode: m.value, enabled: true })}
+                        className={`rounded-lg px-2.5 py-1.5 font-medium transition ${
+                          project.onion.blendMode === m.value
+                            ? 'bg-chalk text-mat'
+                            : 'bg-keycap text-muted-ink hover:text-chalk'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={!!processingStatus || frames.length < 2}
-                  onClick={onAutoStabilize}
-                  className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-zinc-950 active:scale-95 disabled:opacity-40"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Auto-Stabilize
-                </button>
-                <button
-                  type="button"
-                  disabled={!!processingStatus}
-                  onClick={onResetStabilize}
-                  className="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-zinc-300 active:bg-zinc-700"
-                >
-                  Reset
-                </button>
+            {activeTool === 'align' && activeFrame && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* D-pad */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => nudge({ dx: -nudgeStep })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-reg"
+                      aria-label="Nudge left"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudge({ dy: -nudgeStep })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-reg"
+                      aria-label="Nudge up"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudge({ dy: nudgeStep })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-reg"
+                      aria-label="Nudge down"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudge({ dx: nudgeStep })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-reg"
+                      aria-label="Nudge right"
+                    >
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNudgeStep((s) => (s === 1 ? 5 : 1))}
+                      className="ml-1 rounded-xl border border-hairline bg-mat px-2.5 py-2 font-mono text-reg"
+                    >
+                      {nudgeStep}px
+                    </button>
+                  </div>
+
+                  {/* Rotate & Zoom */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => nudge({ rotation: -0.5 })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-keycap-hover"
+                      aria-label="Rotate left"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudge({ rotation: 0.5 })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-keycap-hover"
+                      aria-label="Rotate right"
+                    >
+                      <RotateCw className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudge({ scale: -0.01 })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-keycap-hover"
+                      aria-label="Zoom out"
+                    >
+                      <ZoomOut className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudge({ scale: 0.01 })}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-keycap text-chalk active:bg-keycap-hover"
+                      aria-label="Zoom in"
+                    >
+                      <ZoomIn className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+                  <span className="font-mono tabular-nums text-muted-ink">
+                    X:{activeFrame.transform.dx} Y:{activeFrame.transform.dy} /{' '}
+                    {activeFrame.transform.rotation.toFixed(1)}° /{' '}
+                    {Math.round(activeFrame.transform.scale * 100)}%
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateFrameTransform(activeFrame.id, { ...DEFAULT_TRANSFORM })
+                      }
+                      className="rounded-lg bg-keycap px-2.5 py-1.5 text-chalk"
+                    >
+                      Reset
+                    </button>
+                    {activeIndex < frames.length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onApplyTransformToFollowing(activeIndex, activeFrame.transform);
+                          setAppliedToast(true);
+                          window.setTimeout(() => setAppliedToast(false), 1800);
+                        }}
+                        className="rounded-lg bg-reg px-2.5 py-1.5 font-medium text-chalk active:scale-95"
+                      >
+                        {appliedToast ? 'Applied' : 'Apply to following'}
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
+            )}
 
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={!!processingStatus || frames.length < 2}
-                  onClick={onAutoDeflicker}
-                  className="flex items-center gap-1.5 rounded-lg bg-sky-500/20 border border-sky-500/40 px-3 py-1.5 font-semibold text-sky-300 active:scale-95 disabled:opacity-40"
-                >
-                  <Sun className="h-3.5 w-3.5" />
-                  Auto-Deflicker
-                </button>
-                <button
-                  type="button"
-                  disabled={!!processingStatus}
-                  onClick={onResetDeflicker}
-                  className="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-zinc-300 active:bg-zinc-700"
-                >
-                  Reset
-                </button>
+            {activeTool === 'smooth' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!!processingStatus || frames.length < 2}
+                      onClick={onAutoStabilize}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-reg px-3 py-2.5 font-semibold text-chalk active:scale-95 disabled:opacity-40"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Stabilize
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!processingStatus}
+                      onClick={onResetStabilize}
+                      className="rounded-xl bg-keycap px-2.5 py-2.5 text-muted-ink hover:text-chalk"
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!!processingStatus || frames.length < 2}
+                      onClick={onAutoDeflicker}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-keycap px-3 py-2.5 font-semibold text-chalk ring-1 ring-reg/50 active:scale-95 disabled:opacity-40"
+                    >
+                      <Sun className="h-3.5 w-3.5 text-reg" />
+                      Deflicker
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!processingStatus}
+                      onClick={onResetDeflicker}
+                      className="rounded-xl bg-keycap px-2.5 py-2.5 text-muted-ink hover:text-chalk"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <span className="text-muted-ink">Deflicker</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round((project.deflickerStrength ?? 1) * 100)}
+                    onChange={(e) =>
+                      onUpdateProject({ deflickerStrength: Number(e.target.value) / 100 })
+                    }
+                    className="range-reg flex-1"
+                  />
+                  <span className="w-9 text-right font-mono tabular-nums text-chalk">
+                    {Math.round((project.deflickerStrength ?? 1) * 100)}%
+                  </span>
+                  {hasDeflicker && activeFrame?.exposureGain !== undefined && (
+                    <span className="rounded bg-reg/20 px-1.5 py-0.5 font-mono text-[10px] text-chalk">
+                      {activeFrame.exposureGain > 1 ? '+' : ''}
+                      {Math.round((activeFrame.exposureGain - 1) * 100)}%
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
 
-            <div className="flex items-center gap-2">
-              <span className="text-zinc-400">Deflicker</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round((project.deflickerStrength ?? 1) * 100)}
-                onChange={(e) =>
-                  onUpdateProject({ deflickerStrength: Number(e.target.value) / 100 })
-                }
-                className="flex-1"
-              />
-              <span className="w-9 text-right font-mono text-zinc-200">
-                {Math.round((project.deflickerStrength ?? 1) * 100)}%
-              </span>
-              {activeFrame && activeFrame.exposureGain !== undefined && activeFrame.exposureGain !== 1 && (
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                  {activeFrame.exposureGain > 1 ? '+' : ''}
-                  {Math.round((activeFrame.exposureGain - 1) * 100)}%
-                </span>
-              )}
-            </div>
-          </div>
-        )}
+            {activeTool === 'timing' && (
+              <div className="space-y-3.5">
+                <div className="flex items-center gap-3">
+                  <span className="text-muted-ink">Speed</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={30}
+                    value={project.fps}
+                    onChange={(e) => onUpdateProject({ fps: Number(e.target.value) })}
+                    className="flex-1"
+                  />
+                  <span className="w-12 text-right font-mono font-semibold tabular-nums text-chalk">
+                    {project.fps} fps
+                  </span>
+                </div>
 
-        {toolTab === 'timing' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2">
-              <span className="w-8 text-zinc-400">FPS</span>
-              <input
-                type="range"
-                min={1}
-                max={30}
-                value={project.fps}
-                onChange={(e) => onUpdateProject({ fps: Number(e.target.value) })}
-                className="flex-1"
-              />
-              <span className="w-12 text-right font-mono font-semibold text-amber-400">
-                {project.fps} fps
-              </span>
-            </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {[8, 12, 15, 24].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => onUpdateProject({ fps: preset })}
+                        className={`rounded-lg px-2.5 py-1.5 font-mono transition ${
+                          project.fps === preset
+                            ? 'bg-chalk font-semibold text-mat'
+                            : 'bg-keycap text-muted-ink hover:text-chalk'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                {[8, 12, 15, 24].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => onUpdateProject({ fps: preset })}
-                    className={`rounded-md px-2 py-1 font-mono ${
-                      project.fps === preset
-                        ? 'bg-amber-500 font-bold text-zinc-950'
-                        : 'bg-zinc-800 text-zinc-300'
-                    }`}
-                  >
-                    {preset}
-                  </button>
-                ))}
+                  <div className="flex items-center gap-1">
+                    {ASPECT_OPTIONS.map((ar) => (
+                      <button
+                        key={ar}
+                        type="button"
+                        onClick={() => onUpdateProject({ aspectRatio: ar })}
+                        className={`rounded-lg px-2 py-1.5 font-mono transition ${
+                          project.aspectRatio === ar
+                            ? 'bg-chalk font-semibold text-mat'
+                            : 'bg-keycap text-muted-ink hover:text-chalk'
+                        }`}
+                      >
+                        {ar}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-
-              <div className="flex items-center gap-1">
-                {ASPECT_OPTIONS.map((ar) => (
-                  <button
-                    key={ar}
-                    type="button"
-                    onClick={() => onUpdateProject({ aspectRatio: ar })}
-                    className={`rounded-md px-2 py-1 font-mono ${
-                      project.aspectRatio === ar
-                        ? 'bg-zinc-700 text-amber-300'
-                        : 'bg-zinc-800/80 text-zinc-400'
-                    }`}
-                  >
-                    {ar}
-                  </button>
-                ))}
-              </div>
-            </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Filmstrip */}
+      {/* Compact Filmstrip Rail */}
       <Filmstrip
         frames={frames}
         activeIndex={activeIndex}
@@ -733,6 +751,60 @@ export function EditorView({
         onDelete={onDeleteFrame}
         onChangeHold={onChangeHold}
       />
+
+      {/* Bottom Thumb Tool Dock */}
+      <div className="safe-bottom grid shrink-0 grid-cols-4 gap-1.5 border-t border-hairline bg-slate-abs px-2.5 pt-2 pb-2">
+        {(
+          [
+            {
+              id: 'onion',
+              label: 'Onion',
+              Icon: Layers,
+              dotClass: project.onion.enabled ? 'bg-stud' : '',
+            },
+            {
+              id: 'align',
+              label: 'Align',
+              Icon: Move,
+              dotClass: hasTransform ? 'bg-reg' : '',
+            },
+            {
+              id: 'smooth',
+              label: 'Smooth',
+              Icon: Sparkles,
+              dotClass: hasDeflicker ? 'bg-reg' : '',
+            },
+            {
+              id: 'timing',
+              label: `${project.fps} fps`,
+              Icon: Gauge,
+              dotClass: '',
+            },
+          ] as const
+        ).map(({ id, label, Icon, dotClass }) => {
+          const isOpen = activeTool === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => toggleTool(id)}
+              className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-medium transition active:scale-95 ${
+                isOpen
+                  ? 'bg-chalk text-mat'
+                  : 'bg-keycap/80 text-chalk/85 hover:bg-keycap'
+              }`}
+            >
+              {dotClass && !isOpen && (
+                <span
+                  className={`absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full ${dotClass}`}
+                />
+              )}
+              <Icon className="h-4 w-4" />
+              <span className="leading-none">{label}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
