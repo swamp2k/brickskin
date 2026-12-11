@@ -1,0 +1,23 @@
+# AGENTS.md — BrickSkin
+
+## Stack
+- Vite 6 + React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`)
+- PWA: `vite-plugin-pwa` (Workbox offline precache + standalone manifest)
+- Storage: `dexie` (IndexedDB `brickskin-db`, tables: `projects`, `frames`)
+- Video Export: WebCodecs (`VideoEncoder` H.264) + `mp4-muxer` (fallback: `MediaRecorder`)
+- Tests: `vitest`
+
+## Commands
+- `npm run dev` — local dev server (`--host`)
+- `npm run typecheck` — `tsc --noEmit`
+- `npm run test` — `vitest run`
+- `npm run build` — `tsc -b && vite build`
+
+## Key Modules
+- `src/types.ts` — Core types (`ProjectRecord`, `FrameRecord`, `OnionConfig`, `FrameTransform`)
+- `src/db/storage.ts` — Dexie DB and CRUD helpers
+- `src/engine/imageIngest.ts` — Natural file sorting, 1080p resize + 240px thumbnail generation, live video capture
+- `src/engine/compositor.ts` — Unified canvas compositor (transforms + variable onion-skinning + timeline hold expansion)
+- `src/engine/bitmapCache.ts` — LRU `ImageBitmap` cache (prevents mobile Safari OOM)
+- `src/engine/exporter.ts` — Frame-accurate MP4 export with optional baked onion-skin trails
+- `src/components/` — `EditorView`, `CaptureView`, `ExportView`, `Filmstrip`, `ProjectDrawer`

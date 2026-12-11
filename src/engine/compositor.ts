@@ -1,0 +1,221 @@
+import type {
+  AspectRatioOption,
+  FrameRecord,
+  FrameTransform,
+  OnionConfig,
+} from '../types';
+
+export interface TimelineSlot {
+  frameIndex: number;
+  frameId: string;
+  repeatIndex: number;
+  hold: number;
+}
+
+export function makeEvenDimension(value: number): number {
+  const n = Math.max(2, Math.round(value));
+  return n % 2 === 0 ? n : n - 1;
+}
+
+export function computeCanvasSize(
+  frames: Pick<FrameRecord, 'width' | 'height'>[],
+  aspectRatio: AspectRatioOption,
+  maxEdge = 1920,
+): { width: number; height: number } {
+  const first = frames[0];
+  let ratio = first ? first.width / first.height : 16 / 9;
+
+  if (aspectRatio === '16:9') ratio = 16 / 9;
+  else if (aspectRatio === '9:16') ratio = 9 / 16;
+  else if (aspectRatio === '4:3') ratio = 4 / 3;
+  else if (aspectRatio === '1:1') ratio = 1;
+
+  if (ratio >= 1) {
+    const width = makeEvenDimension(Math.min(maxEdge, first && aspectRatio === 'auto' ? first.width : maxEdge));
+    const height = makeEvenDimension(width / ratio);
+    return { width, height };
+  } else {
+    const height = makeEvenDimension(Math.min(maxEdge, first && aspectRatio === 'auto' ? first.height : maxEdge));
+    const width = makeEvenDimension(height * ratio);
+    return { width, height };
+  }
+}
+
+export function computeGhostOpacity(
+  baseOpacity: number,
+  step: number,
+  totalCount: number,
+  falloff: OnionConfig['falloff'],
+): number {
+  if (totalCount <= 0 || step <= 0 || baseOpacity <= 0) return 0;
+  const clampedBase = Math.min(1, Math.max(0, baseOpacity));
+  if (falloff === 'exponential') {
+    return clampedBase * Math.pow(0.58, step - 1);
+  }
+  const factor = (totalCount - step + 1) / totalCount;
+  return clampedBase * factor;
+}
+
+export function expandTimeline(
+  frames: Pick<FrameRecord, 'id' | 'hold'>[],
+): TimelineSlot[] {
+  const slots: TimelineSlot[] = [];
+  for (let i = 0; i < frames.length; i++) {
+    const hold = Math.max(1, Math.min(12, Math.round(frames[i].hold || 1)));
+    for (let r = 0; r < hold; r++) {
+      slots.push({
+        frameIndex: i,
+        frameId: frames[i].id,
+        repeatIndex: r,
+        hold,
+      });
+    }
+  }
+  return slots;
+}
+
+export function computeTotalDurationSec(
+  frames: Pick<FrameRecord, 'id' | 'hold'>[],
+  fps: number,
+): number {
+  if (fps <= 0 || frames.length === 0) return 0;
+  const totalSlots = frames.reduce(
+    (sum, f) => sum + Math.max(1, Math.min(12, Math.round(f.hold || 1))),
+    0,
+  );
+  return totalSlots / fps;
+}
+
+export function drawTransformedSource(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  canvasW: number,
+  canvasH: number,
+  transform: FrameTransform,
+  fit: 'contain' | 'cover' = 'cover',
+): void {
+  const scaleX = canvasW / srcW;
+  const scaleY = canvasH / srcH;
+  const baseScale = fit === 'cover' ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
+
+  const drawW = srcW * baseScale;
+  const drawH = srcH * baseScale;
+
+  // Transform offsets are stored relative to a 1080p-ish canvas; scale proportionally
+  const offsetScale = canvasW / 1080;
+
+  ctx.save();
+  ctx.translate(
+    canvasW / 2 + transform.dx * offsetScale,
+    canvasH / 2 + transform.dy * offsetScale,
+  );
+  if (transform.rotation !== 0) {
+    ctx.rotate((transform.rotation * Math.PI) / 180);
+  }
+  if (transform.scale !== 1) {
+    ctx.scale(transform.scale, transform.scale);
+  }
+  ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+export interface ComposeFrameOptions {
+  frames: FrameRecord[];
+  activeIndex: number;
+  getBitmap: (frame: FrameRecord) => ImageBitmap | HTMLImageElement | null;
+  onion: OnionConfig;
+  /** True when rendering for exported video (ignores nextCount) */
+  forExport?: boolean;
+  fit?: 'contain' | 'cover';
+}
+
+export function composeFrameToCanvas(
+  ctx: CanvasRenderingContext2D,
+  canvasW: number,
+  canvasH: number,
+  options: ComposeFrameOptions,
+): void {
+  const { frames, activeIndex, getBitmap, onion, forExport = false, fit = 'cover' } = options;
+
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, canvasW, canvasH);
+
+  const currentFrame = frames[activeIndex];
+  if (!currentFrame) {
+    ctx.restore();
+    return;
+  }
+
+  const currentImg = getBitmap(currentFrame);
+  if (currentImg) {
+    drawTransformedSource(
+      ctx,
+      currentImg,
+      currentFrame.width,
+      currentFrame.height,
+      canvasW,
+      canvasH,
+      currentFrame.transform,
+      fit,
+    );
+  }
+
+  if (onion.enabled && onion.opacity > 0) {
+    // Draw previous ghost frames from oldest to newest
+    const prevCount = Math.min(5, Math.max(0, onion.prevCount));
+    for (let step = prevCount; step >= 1; step--) {
+      const ghostIdx = activeIndex - step;
+      if (ghostIdx < 0) continue;
+      const ghostFrame = frames[ghostIdx];
+      const ghostImg = getBitmap(ghostFrame);
+      if (!ghostImg) continue;
+
+      const alpha = computeGhostOpacity(onion.opacity, step, prevCount, onion.falloff);
+      if (alpha <= 0.005) continue;
+
+      ctx.save();
+      ctx.globalCompositeOperation = onion.blendMode;
+      ctx.globalAlpha = onion.blendMode === 'difference' ? Math.min(1, alpha * 1.6) : alpha;
+      drawTransformedSource(
+        ctx,
+        ghostImg,
+        ghostFrame.width,
+        ghostFrame.height,
+        canvasW,
+        canvasH,
+        ghostFrame.transform,
+        fit,
+      );
+      ctx.restore();
+    }
+
+    // Optional next-frame ghost in editor mode only
+    if (!forExport && onion.nextCount > 0 && activeIndex + 1 < frames.length) {
+      const nextFrame = frames[activeIndex + 1];
+      const nextImg = getBitmap(nextFrame);
+      if (nextImg) {
+        ctx.save();
+        ctx.globalCompositeOperation = onion.blendMode === 'difference' ? 'source-over' : onion.blendMode;
+        ctx.globalAlpha = onion.opacity * 0.45;
+        drawTransformedSource(
+          ctx,
+          nextImg,
+          nextFrame.width,
+          nextFrame.height,
+          canvasW,
+          canvasH,
+          nextFrame.transform,
+          fit,
+        );
+        ctx.restore();
+      }
+    }
+  }
+
+  ctx.restore();
+}

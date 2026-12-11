@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#09090b"/>
+  <!-- Ghosted brick layers (onion-skin) -->
+  <rect x="76" y="216" width="240" height="150" rx="22" fill="#f59e0b" opacity="0.22"/>
+  <rect x="116" y="196" width="240" height="150" rx="22" fill="#f59e0b" opacity="0.48"/>
+  <!-- Main Lego brick -->
+  <rect x="156" y="176" width="260" height="164" rx="24" fill="#f59e0b"/>
+  <!-- Studs -->
+  <rect x="192" y="138" width="56" height="44" rx="12" fill="#fbbf24"/>
+  <rect x="260" y="138" width="56" height="44" rx="12" fill="#fbbf24"/>
+  <rect x="328" y="138" width="56" height="44" rx="12" fill="#fbbf24"/>
+  <!-- Play triangle -->
+  <polygon points="264,224 264,292 324,258" fill="#09090b"/>
+</svg>
