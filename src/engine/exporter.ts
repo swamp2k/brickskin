@@ -1,11 +1,17 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import type { AspectRatioOption, FrameRecord, OnionConfig } from '../types';
+import type {
+  AspectRatioOption,
+  FrameRecord,
+  OnionConfig,
+  SmoothingMode,
+} from '../types';
 import { FrameBitmapCache } from './bitmapCache';
 import {
   composeFrameToCanvas,
   computeCanvasSize,
   expandTimeline,
 } from './compositor';
+import { blendFramesCanvas, FlowInterpolator } from './flowWarp';
 
 export interface ExportOptions {
   frames: FrameRecord[];
@@ -14,6 +20,8 @@ export interface ExportOptions {
   aspectRatio: AspectRatioOption;
   onion: OnionConfig;
   bakeOnion: boolean;
+  smoothingMode?: SmoothingMode;
+  deflickerStrength?: number;
   onProgress?: (completed: number, total: number, status: string) => void;
   signal?: AbortSignal;
 }
@@ -24,6 +32,7 @@ export interface ExportResult {
   extension: 'mp4' | 'webm';
   width: number;
   height: number;
+  outputFps: number;
   totalFrames: number;
   durationSec: number;
   encoderUsed: 'webcodecs-mp4' | 'mediarecorder-fallback';
@@ -64,15 +73,61 @@ async function pickSupportedH264Config(
   return null;
 }
 
+function makeCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not create export 2D canvas context');
+  return { canvas, ctx };
+}
+
+async function renderSlotToCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  frames: FrameRecord[],
+  frameIndex: number,
+  cache: FrameBitmapCache,
+  effectiveOnion: OnionConfig,
+  aspectRatio: AspectRatioOption,
+  deflickerStrength: number,
+): Promise<void> {
+  const prevNeeded = effectiveOnion.enabled ? Math.min(5, effectiveOnion.prevCount) : 0;
+  const startIdx = Math.max(0, frameIndex - prevNeeded);
+  for (let idx = startIdx; idx <= frameIndex; idx++) {
+    await cache.load(frames[idx]);
+  }
+  composeFrameToCanvas(ctx, width, height, {
+    frames,
+    activeIndex: frameIndex,
+    getBitmap: (f) => cache.getSync(f.id),
+    onion: effectiveOnion,
+    forExport: true,
+    fit: aspectRatio === 'auto' ? 'contain' : 'cover',
+    deflickerStrength,
+  });
+}
+
 async function exportWithWebCodecs(
   options: ExportOptions,
   width: number,
   height: number,
+  outputFps: number,
   encoderConfig: VideoEncoderConfig,
 ): Promise<ExportResult> {
-  const { frames, fps, onion, bakeOnion, onProgress, signal } = options;
+  const {
+    frames,
+    onion,
+    bakeOnion,
+    smoothingMode = 'off',
+    deflickerStrength = 1,
+    onProgress,
+    signal,
+  } = options;
   const slots = expandTimeline(frames);
-  const total = slots.length;
+  const is2x = smoothingMode !== 'off';
+  const totalOut = is2x ? slots.length * 2 : slots.length;
 
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
@@ -97,68 +152,95 @@ async function exportWithWebCodecs(
 
   encoder.configure(encoderConfig);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    encoder.close();
-    throw new Error('Could not create export 2D canvas context');
-  }
-
+  const bufA = makeCanvas(width, height);
+  const bufB = makeCanvas(width, height);
+  const outBuf = makeCanvas(width, height);
   const cache = new FrameBitmapCache(12);
+  const interpolator = smoothingMode === 'flow-2x' ? new FlowInterpolator() : null;
+
   const effectiveOnion: OnionConfig = bakeOnion
     ? { ...onion, enabled: true, nextCount: 0 }
     : { ...onion, enabled: false };
 
-  const frameDurationUs = Math.round(1_000_000 / fps);
-  const keyFrameInterval = Math.max(1, Math.round(fps * 2));
+  const frameDurationUs = Math.round(1_000_000 / outputFps);
+  const keyFrameInterval = Math.max(1, Math.round(outputFps * 2));
+
+  let emitted = 0;
+  const emitCanvas = async (srcCanvas: HTMLCanvasElement, label: string) => {
+    if (signal?.aborted) {
+      throw new DOMException('Export cancelled', 'AbortError');
+    }
+    if (encoderError) throw encoderError;
+
+    const timestampUs = Math.round((emitted / outputFps) * 1_000_000);
+    const vf = new VideoFrame(srcCanvas, {
+      timestamp: timestampUs,
+      duration: frameDurationUs,
+    });
+
+    while (encoder.encodeQueueSize > 6) {
+      await new Promise((r) => setTimeout(r, 8));
+    }
+
+    encoder.encode(vf, { keyFrame: emitted % keyFrameInterval === 0 });
+    vf.close();
+    emitted++;
+    onProgress?.(emitted, totalOut, label);
+    if (emitted % 4 === 0) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  };
 
   try {
-    for (let i = 0; i < total; i++) {
-      if (signal?.aborted) {
-        throw new DOMException('Export cancelled', 'AbortError');
-      }
-      if (encoderError) throw encoderError;
-
+    for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
-      // Load current frame + needed ghost frames
-      const prevNeeded = effectiveOnion.enabled ? Math.min(5, effectiveOnion.prevCount) : 0;
-      const startIdx = Math.max(0, slot.frameIndex - prevNeeded);
-      for (let idx = startIdx; idx <= slot.frameIndex; idx++) {
-        await cache.load(frames[idx]);
-      }
-
-      composeFrameToCanvas(ctx, width, height, {
+      await renderSlotToCanvas(
+        bufA.ctx,
+        width,
+        height,
         frames,
-        activeIndex: slot.frameIndex,
-        getBitmap: (f) => cache.getSync(f.id),
-        onion: effectiveOnion,
-        forExport: true,
-        fit: options.aspectRatio === 'auto' ? 'contain' : 'cover',
-      });
+        slot.frameIndex,
+        cache,
+        effectiveOnion,
+        options.aspectRatio,
+        deflickerStrength,
+      );
 
-      const timestampUs = Math.round((i / fps) * 1_000_000);
-      const vf = new VideoFrame(canvas, {
-        timestamp: timestampUs,
-        duration: frameDurationUs,
-      });
+      await emitCanvas(bufA.canvas, `Encoding frame ${emitted + 1} / ${totalOut}`);
 
-      // Backpressure guard so mobile encoders don't queue too many frames in RAM
-      while (encoder.encodeQueueSize > 6) {
-        await new Promise((r) => setTimeout(r, 8));
-      }
-
-      encoder.encode(vf, { keyFrame: i % keyFrameInterval === 0 });
-      vf.close();
-
-      onProgress?.(i + 1, total, `Encoding frame ${i + 1} / ${total}`);
-      if (i % 4 === 0) {
-        await new Promise((r) => setTimeout(r, 0));
+      if (is2x) {
+        const nextSlot = slots[i + 1];
+        if (!nextSlot || nextSlot.frameIndex === slot.frameIndex) {
+          // Last frame or held duplicate — repeat cleanly without warping
+          await emitCanvas(bufA.canvas, `Encoding frame ${emitted + 1} / ${totalOut}`);
+        } else {
+          await renderSlotToCanvas(
+            bufB.ctx,
+            width,
+            height,
+            frames,
+            nextSlot.frameIndex,
+            cache,
+            effectiveOnion,
+            options.aspectRatio,
+            deflickerStrength,
+          );
+          if (interpolator) {
+            await interpolator.synthesizeMidpoint(bufA.canvas, bufB.canvas, outBuf.ctx, 0.5);
+          } else {
+            blendFramesCanvas(outBuf.ctx, bufA.canvas, bufB.canvas, 0.5);
+          }
+          await emitCanvas(
+            outBuf.canvas,
+            smoothingMode === 'flow-2x'
+              ? `Interpolating ${emitted + 1} / ${totalOut}`
+              : `Blending ${emitted + 1} / ${totalOut}`,
+          );
+        }
       }
     }
 
-    onProgress?.(total, total, 'Finalizing MP4…');
+    onProgress?.(totalOut, totalOut, 'Finalizing MP4…');
     await encoder.flush();
     if (encoderError) throw encoderError;
 
@@ -171,11 +253,13 @@ async function exportWithWebCodecs(
       extension: 'mp4',
       width,
       height,
-      totalFrames: total,
-      durationSec: total / fps,
+      outputFps,
+      totalFrames: emitted,
+      durationSec: emitted / outputFps,
       encoderUsed: 'webcodecs-mp4',
     };
   } finally {
+    interpolator?.dispose();
     cache.clear();
     if (encoder.state !== 'closed') {
       encoder.close();
@@ -187,16 +271,24 @@ async function exportWithMediaRecorder(
   options: ExportOptions,
   width: number,
   height: number,
+  outputFps: number,
 ): Promise<ExportResult> {
-  const { frames, fps, onion, bakeOnion, onProgress, signal } = options;
+  const {
+    frames,
+    onion,
+    bakeOnion,
+    smoothingMode = 'off',
+    deflickerStrength = 1,
+    onProgress,
+    signal,
+  } = options;
   const slots = expandTimeline(frames);
-  const total = slots.length;
+  const is2x = smoothingMode !== 'off';
+  const totalOut = is2x ? slots.length * 2 : slots.length;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not create export 2D canvas context');
+  const bufA = makeCanvas(width, height);
+  const bufB = makeCanvas(width, height);
+  const outBuf = makeCanvas(width, height);
 
   const mimeCandidates = [
     'video/mp4',
@@ -205,10 +297,11 @@ async function exportWithMediaRecorder(
     'video/webm',
   ];
   const mimeType =
-    mimeCandidates.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) ??
-    'video/webm';
+    mimeCandidates.find(
+      (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m),
+    ) ?? 'video/webm';
 
-  const stream = canvas.captureStream(fps);
+  const stream = outBuf.canvas.captureStream(outputFps);
   const recorder = new MediaRecorder(stream, {
     mimeType,
     videoBitsPerSecond: 6_000_000,
@@ -225,37 +318,64 @@ async function exportWithMediaRecorder(
   });
 
   const cache = new FrameBitmapCache(12);
+  const interpolator = smoothingMode === 'flow-2x' ? new FlowInterpolator() : null;
   const effectiveOnion: OnionConfig = bakeOnion
     ? { ...onion, enabled: true, nextCount: 0 }
     : { ...onion, enabled: false };
 
   recorder.start();
-  const frameIntervalMs = 1000 / fps;
+  const frameIntervalMs = 1000 / outputFps;
+  let emitted = 0;
 
   try {
-    for (let i = 0; i < total; i++) {
+    for (let i = 0; i < slots.length; i++) {
       if (signal?.aborted) {
         recorder.stop();
         throw new DOMException('Export cancelled', 'AbortError');
       }
       const slot = slots[i];
-      const prevNeeded = effectiveOnion.enabled ? Math.min(5, effectiveOnion.prevCount) : 0;
-      const startIdx = Math.max(0, slot.frameIndex - prevNeeded);
-      for (let idx = startIdx; idx <= slot.frameIndex; idx++) {
-        await cache.load(frames[idx]);
-      }
-
-      composeFrameToCanvas(ctx, width, height, {
+      await renderSlotToCanvas(
+        bufA.ctx,
+        width,
+        height,
         frames,
-        activeIndex: slot.frameIndex,
-        getBitmap: (f) => cache.getSync(f.id),
-        onion: effectiveOnion,
-        forExport: true,
-        fit: options.aspectRatio === 'auto' ? 'contain' : 'cover',
-      });
-
-      onProgress?.(i + 1, total, `Recording frame ${i + 1} / ${total}`);
+        slot.frameIndex,
+        cache,
+        effectiveOnion,
+        options.aspectRatio,
+        deflickerStrength,
+      );
+      outBuf.ctx.drawImage(bufA.canvas, 0, 0);
+      emitted++;
+      onProgress?.(emitted, totalOut, `Recording frame ${emitted} / ${totalOut}`);
       await new Promise((r) => setTimeout(r, frameIntervalMs));
+
+      if (is2x) {
+        const nextSlot = slots[i + 1];
+        if (!nextSlot || nextSlot.frameIndex === slot.frameIndex) {
+          outBuf.ctx.drawImage(bufA.canvas, 0, 0);
+        } else {
+          await renderSlotToCanvas(
+            bufB.ctx,
+            width,
+            height,
+            frames,
+            nextSlot.frameIndex,
+            cache,
+            effectiveOnion,
+            options.aspectRatio,
+            deflickerStrength,
+          );
+          if (interpolator) {
+            await interpolator.synthesizeMidpoint(bufA.canvas, bufB.canvas, outBuf.ctx, 0.5);
+          } else {
+            blendFramesCanvas(outBuf.ctx, bufA.canvas, bufB.canvas, 0.5);
+          }
+        }
+        emitted++;
+        onProgress?.(emitted, totalOut, `Recording frame ${emitted} / ${totalOut}`);
+        await new Promise((r) => setTimeout(r, frameIntervalMs));
+      }
     }
 
     recorder.stop();
@@ -270,11 +390,13 @@ async function exportWithMediaRecorder(
       extension,
       width,
       height,
-      totalFrames: total,
-      durationSec: total / fps,
+      outputFps,
+      totalFrames: emitted,
+      durationSec: emitted / outputFps,
       encoderUsed: 'mediarecorder-fallback',
     };
   } finally {
+    interpolator?.dispose();
     cache.clear();
     stream.getTracks().forEach((t) => t.stop());
   }
@@ -291,13 +413,17 @@ export async function exportStopMotionVideo(options: ExportOptions): Promise<Exp
     options.maxEdge,
   );
 
-  // Target crisp H.264 bitrate scaled by pixel count
+  const outputFps =
+    options.smoothingMode && options.smoothingMode !== 'off'
+      ? Math.min(60, options.fps * 2)
+      : options.fps;
+
   const pixels = width * height;
   const bitrate = pixels > 1_500_000 ? 8_000_000 : pixels > 800_000 ? 5_000_000 : 3_000_000;
 
-  const h264Config = await pickSupportedH264Config(width, height, options.fps, bitrate);
+  const h264Config = await pickSupportedH264Config(width, height, outputFps, bitrate);
   if (h264Config) {
-    return exportWithWebCodecs(options, width, height, h264Config);
+    return exportWithWebCodecs(options, width, height, outputFps, h264Config);
   }
-  return exportWithMediaRecorder(options, width, height);
+  return exportWithMediaRecorder(options, width, height, outputFps);
 }

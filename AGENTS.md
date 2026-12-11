@@ -17,7 +17,10 @@
 - `src/types.ts` — Core types (`ProjectRecord`, `FrameRecord`, `OnionConfig`, `FrameTransform`)
 - `src/db/storage.ts` — Dexie DB and CRUD helpers
 - `src/engine/imageIngest.ts` — Natural file sorting, 1080p resize + 240px thumbnail generation, live video capture
-- `src/engine/compositor.ts` — Unified canvas compositor (transforms + variable onion-skinning + timeline hold expansion)
+- `src/engine/compositor.ts` — Unified canvas compositor (transforms + exposureGain deflicker + variable onion-skinning + timeline hold expansion)
+- `src/engine/stabilize.ts` — 2D radix-2 FFT phase correlation for Auto-Stabilize (tripod jitter removal)
+- `src/engine/deflicker.ts` — Trimmed-mean histogram luma & rolling window Auto-Deflicker
+- `src/engine/opticalFlow.ts` + `opticalFlow.worker.ts` + `flowWarp.ts` — Bidirectional midpoint optical flow (Web Worker) + WebGL2 GPU midpoint warper (CPU fallback)
 - `src/engine/bitmapCache.ts` — LRU `ImageBitmap` cache (prevents mobile Safari OOM)
-- `src/engine/exporter.ts` — Frame-accurate MP4 export with optional baked onion-skin trails
+- `src/engine/exporter.ts` — Frame-accurate MP4 export with optional baked onion-skin trails and 2x Blend / 2x Optical Flow smoothing
 - `src/components/` — `EditorView`, `CaptureView`, `ExportView`, `Filmstrip`, `ProjectDrawer`

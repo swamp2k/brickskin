@@ -8,7 +8,9 @@ BrickSkin is a free, offline-first Progressive Web App for making Lego stop-moti
   - **Studio Editor**: Overlay 1–5 previous frames with adjustable opacity, decay curve, and blend modes (`Normal`, `Screen`, `Diff` for spotting tripod bumps, `Multiply`).
   - **Live Camera Capture**: Shoot directly with your phone's rear camera with a live onion-skin overlay, rule-of-thirds grid, Spacebar/Bluetooth shutter remote support, and one-tap Undo.
   - **Baked Video Trails**: Optionally bake the onion-skin ghosting trails directly into the exported MP4 video.
-- **Frame Alignment (Bump Fixer)**: Drag directly on the photo or use the `1px` / `5px` D-pad (plus rotation & zoom) to fix bumped tripods, then tap **Apply to following** to shift every subsequent frame in one go.
+- **Frame Alignment & Auto-Stabilize**: Drag directly on the photo or use the `1px` / `5px` D-pad (plus rotation & zoom), or tap **Auto-Stabilize** (2D FFT phase correlation) to automatically cancel tripod jitter with subtle auto-crop zoom.
+- **Auto-Deflicker**: Smooths out auto-exposure lighting pulses between shots using trimmed-mean rolling luminance matching with a live Strength slider (`0–100%`).
+- **2x Motion Smoothing**: Choose `Off (1x)`, `2x Blend`, or `2x Optical Flow` (Web Worker + WebGL2 bidirectional midpoint warping with scene-cut protection) to double your output FPS (e.g., 12 → 24 fps) right in the browser.
 - **Timing & Filmstrip**: Reorder, duplicate, delete, set per-frame **Hold (`1x–12x`)**, and tune **FPS (`1–30`)** + aspect ratio (`auto`, `16:9`, `9:16`, `4:3`, `1:1`).
 - **Local MP4 Export**: Uses hardware-accelerated WebCodecs (`VideoEncoder` H.264) + `mp4-muxer` (with a `MediaRecorder` fallback), plus the native mobile Share Sheet so you can save straight to Apple Photos / Google Photos.
 

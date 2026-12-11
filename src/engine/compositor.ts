@@ -86,6 +86,15 @@ export function computeTotalDurationSec(
   return totalSlots / fps;
 }
 
+export function computeEffectiveGain(
+  exposureGain: number | undefined,
+  deflickerStrength = 1,
+): number {
+  const raw = exposureGain ?? 1;
+  const strength = Math.min(1, Math.max(0, deflickerStrength));
+  return 1 + (raw - 1) * strength;
+}
+
 export function drawTransformedSource(
   ctx: CanvasRenderingContext2D,
   source: CanvasImageSource,
@@ -95,6 +104,7 @@ export function drawTransformedSource(
   canvasH: number,
   transform: FrameTransform,
   fit: 'contain' | 'cover' = 'cover',
+  brightnessGain = 1,
 ): void {
   const scaleX = canvasW / srcW;
   const scaleY = canvasH / srcH;
@@ -107,6 +117,9 @@ export function drawTransformedSource(
   const offsetScale = canvasW / 1080;
 
   ctx.save();
+  if (Math.abs(brightnessGain - 1) > 0.005 && 'filter' in ctx) {
+    ctx.filter = `brightness(${brightnessGain.toFixed(4)})`;
+  }
   ctx.translate(
     canvasW / 2 + transform.dx * offsetScale,
     canvasH / 2 + transform.dy * offsetScale,
@@ -129,6 +142,8 @@ export interface ComposeFrameOptions {
   /** True when rendering for exported video (ignores nextCount) */
   forExport?: boolean;
   fit?: 'contain' | 'cover';
+  /** Deflicker strength multiplier (0..1) */
+  deflickerStrength?: number;
 }
 
 export function composeFrameToCanvas(
@@ -137,11 +152,20 @@ export function composeFrameToCanvas(
   canvasH: number,
   options: ComposeFrameOptions,
 ): void {
-  const { frames, activeIndex, getBitmap, onion, forExport = false, fit = 'cover' } = options;
+  const {
+    frames,
+    activeIndex,
+    getBitmap,
+    onion,
+    forExport = false,
+    fit = 'cover',
+    deflickerStrength = 1,
+  } = options;
 
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
+  if ('filter' in ctx) ctx.filter = 'none';
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, canvasW, canvasH);
 
@@ -162,6 +186,7 @@ export function composeFrameToCanvas(
       canvasH,
       currentFrame.transform,
       fit,
+      computeEffectiveGain(currentFrame.exposureGain, deflickerStrength),
     );
   }
 
@@ -190,6 +215,7 @@ export function composeFrameToCanvas(
         canvasH,
         ghostFrame.transform,
         fit,
+        computeEffectiveGain(ghostFrame.exposureGain, deflickerStrength),
       );
       ctx.restore();
     }
@@ -211,6 +237,7 @@ export function composeFrameToCanvas(
           canvasH,
           nextFrame.transform,
           fit,
+          computeEffectiveGain(nextFrame.exposureGain, deflickerStrength),
         );
         ctx.restore();
       }

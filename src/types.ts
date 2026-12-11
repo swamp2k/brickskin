@@ -27,6 +27,8 @@ export interface OnionConfig {
 
 export type AspectRatioOption = 'auto' | '16:9' | '9:16' | '4:3' | '1:1';
 
+export type SmoothingMode = 'off' | 'blend-2x' | 'flow-2x';
+
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -34,6 +36,10 @@ export interface ProjectRecord {
   aspectRatio: AspectRatioOption;
   onion: OnionConfig;
   bakeOnion: boolean;
+  /** Motion smoothing applied on export (and optional preview) */
+  smoothingMode?: SmoothingMode;
+  /** Strength of per-frame exposureGain deflicker (0..1, default 1) */
+  deflickerStrength?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -49,6 +55,8 @@ export interface FrameRecord {
   /** Number of output frames this shot repeats (1..12) */
   hold: number;
   transform: FrameTransform;
+  /** Multiplicative brightness correction computed by Auto-Deflicker (default 1.0) */
+  exposureGain?: number;
   createdAt: number;
   sourceName?: string;
 }

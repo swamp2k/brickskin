@@ -42,6 +42,8 @@ export async function createProject(name = 'Untitled Lego Shoot'): Promise<Proje
     aspectRatio: 'auto',
     onion: { ...DEFAULT_ONION },
     bakeOnion: false,
+    smoothingMode: 'off',
+    deflickerStrength: 1,
     createdAt: now,
     updatedAt: now,
   };
@@ -130,6 +132,16 @@ export async function bulkUpdateTransforms(
   await db.transaction('rw', db.frames, async () => {
     for (const u of updates) {
       await db.frames.update(u.id, { transform: { ...u.transform } });
+    }
+  });
+}
+
+export async function bulkUpdateExposureGains(
+  updates: Array<{ id: string; exposureGain: number }>,
+): Promise<void> {
+  await db.transaction('rw', db.frames, async () => {
+    for (const u of updates) {
+      await db.frames.update(u.id, { exposureGain: u.exposureGain });
     }
   });
 }

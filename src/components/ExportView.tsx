@@ -6,9 +6,15 @@ import {
   Layers,
   Loader2,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react';
-import type { AspectRatioOption, FrameRecord, ProjectRecord } from '../types';
+import type {
+  AspectRatioOption,
+  FrameRecord,
+  ProjectRecord,
+  SmoothingMode,
+} from '../types';
 import { FrameBitmapCache } from '../engine/bitmapCache';
 import {
   composeFrameToCanvas,
@@ -26,6 +32,12 @@ interface ExportViewProps {
 }
 
 const ASPECT_OPTIONS: AspectRatioOption[] = ['auto', '16:9', '9:16', '4:3', '1:1'];
+
+const SMOOTH_OPTIONS: Array<{ value: SmoothingMode; label: string; hint: string }> = [
+  { value: 'off', label: 'Off (1x)', hint: 'Crisp original stop-motion frames' },
+  { value: 'blend-2x', label: '2x Blend', hint: 'Fast cross-fade motion blur (2x FPS)' },
+  { value: 'flow-2x', label: '2x Optical Flow', hint: 'Synthesizes warped midpoint frames (2x FPS)' },
+];
 
 export function ExportView({
   project,
@@ -49,6 +61,10 @@ export function ExportView({
     [frames, project.aspectRatio, maxEdge],
   );
   const slots = useMemo(() => expandTimeline(frames), [frames]);
+  const smoothingMode: SmoothingMode = project.smoothingMode ?? 'off';
+  const is2x = smoothingMode !== 'off';
+  const outputFps = is2x ? Math.min(60, project.fps * 2) : project.fps;
+  const outputFrameCount = is2x ? slots.length * 2 : slots.length;
   const durationSec = useMemo(
     () => computeTotalDurationSec(frames, project.fps),
     [frames, project.fps],
@@ -96,6 +112,7 @@ export function ExportView({
           : { ...project.onion, enabled: false },
         forExport: true,
         fit: project.aspectRatio === 'auto' ? 'contain' : 'cover',
+        deflickerStrength: project.deflickerStrength ?? 1,
       });
     };
 
@@ -103,7 +120,14 @@ export function ExportView({
     return () => {
       cancelled = true;
     };
-  }, [frames, activeIndex, project.aspectRatio, project.bakeOnion, project.onion]);
+  }, [
+    frames,
+    activeIndex,
+    project.aspectRatio,
+    project.bakeOnion,
+    project.onion,
+    project.deflickerStrength,
+  ]);
 
   const handleRender = async () => {
     setError(null);
@@ -120,6 +144,8 @@ export function ExportView({
         aspectRatio: project.aspectRatio,
         onion: project.onion,
         bakeOnion: project.bakeOnion,
+        smoothingMode,
+        deflickerStrength: project.deflickerStrength ?? 1,
         signal: controller.signal,
         onProgress: (completed, total, status) => {
           setProgress({ completed, total, status });
@@ -204,7 +230,7 @@ export function ExportView({
                 className="max-h-full max-w-full object-contain"
               />
               <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-mono text-zinc-300">
-                {outputSize.width}×{outputSize.height} · {project.fps} fps
+                {outputSize.width}×{outputSize.height} · {is2x ? `${project.fps}→${outputFps}` : project.fps} fps
               </span>
               {project.bakeOnion && (
                 <span className="absolute top-2 right-2 rounded-md bg-amber-500/90 px-2 py-0.5 text-[11px] font-bold text-zinc-950">
@@ -226,7 +252,7 @@ export function ExportView({
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
             <div className="text-[11px] text-zinc-400">Output Frames</div>
             <div className="mt-0.5 font-mono text-base font-semibold text-zinc-100">
-              {slots.length}
+              {outputFrameCount}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
@@ -235,6 +261,33 @@ export function ExportView({
               {durationSec.toFixed(1)}s
             </div>
           </div>
+        </div>
+
+        {/* Motion Smoothing (2x Blend / 2x Optical Flow) */}
+        <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+            <Sparkles className="h-4 w-4 text-amber-400" />
+            <span>Motion Smoothing</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {SMOOTH_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onUpdateProject({ smoothingMode: opt.value })}
+                className={`rounded-xl px-2 py-2 text-xs font-semibold transition ${
+                  smoothingMode === opt.value
+                    ? 'bg-amber-500 text-zinc-950'
+                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-zinc-400">
+            {SMOOTH_OPTIONS.find((o) => o.value === smoothingMode)?.hint}
+          </p>
         </div>
 
         {/* Bake Onion-Skin Trails Toggle */}

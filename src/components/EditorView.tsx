@@ -8,6 +8,7 @@ import {
   Gauge,
   ImagePlus,
   Layers,
+  Loader2,
   Move,
   Pause,
   Play,
@@ -15,6 +16,8 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
+  Sparkles,
+  Sun,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -36,7 +39,7 @@ import {
 } from '../engine/compositor';
 import { Filmstrip } from './Filmstrip';
 
-type ToolTab = 'onion' | 'align' | 'timing';
+type ToolTab = 'onion' | 'align' | 'smooth' | 'timing';
 
 interface EditorViewProps {
   project: ProjectRecord;
@@ -44,6 +47,7 @@ interface EditorViewProps {
   activeIndex: number;
   isImporting: boolean;
   importProgress: string | null;
+  processingStatus: string | null;
   onSelectFrame: (index: number) => void;
   onImportClick: () => void;
   onGoCapture: () => void;
@@ -51,6 +55,10 @@ interface EditorViewProps {
   onUpdateProject: (patch: Partial<ProjectRecord>) => void;
   onUpdateFrameTransform: (frameId: string, transform: FrameTransform) => void;
   onApplyTransformToFollowing: (fromIndex: number, transform: FrameTransform) => void;
+  onAutoStabilize: () => void;
+  onResetStabilize: () => void;
+  onAutoDeflicker: () => void;
+  onResetDeflicker: () => void;
   onMoveFrame: (from: number, to: number) => void;
   onDuplicateFrame: (index: number) => void;
   onDeleteFrame: (frameId: string) => void;
@@ -72,6 +80,7 @@ export function EditorView({
   activeIndex,
   isImporting,
   importProgress,
+  processingStatus,
   onSelectFrame,
   onImportClick,
   onGoCapture,
@@ -79,6 +88,10 @@ export function EditorView({
   onUpdateProject,
   onUpdateFrameTransform,
   onApplyTransformToFollowing,
+  onAutoStabilize,
+  onResetStabilize,
+  onAutoDeflicker,
+  onResetDeflicker,
   onMoveFrame,
   onDuplicateFrame,
   onDeleteFrame,
@@ -182,6 +195,7 @@ export function EditorView({
           : project.onion,
       forExport: isPlaying && project.bakeOnion,
       fit: project.aspectRatio === 'auto' ? 'contain' : 'cover',
+      deflickerStrength: project.deflickerStrength ?? 1,
     });
   }, [
     frames,
@@ -190,6 +204,7 @@ export function EditorView({
     project.onion,
     project.aspectRatio,
     project.bakeOnion,
+    project.deflickerStrength,
     isPlaying,
     renderTick,
   ]);
@@ -360,6 +375,7 @@ export function EditorView({
             [
               { id: 'onion', label: 'Onion', Icon: Layers },
               { id: 'align', label: 'Align', Icon: Move },
+              { id: 'smooth', label: 'Smooth', Icon: Sparkles },
               { id: 'timing', label: 'Timing', Icon: Gauge },
             ] as const
           ).map(({ id, label, Icon }) => (
@@ -367,7 +383,7 @@ export function EditorView({
               key={id}
               type="button"
               onClick={() => setToolTab(id)}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 font-medium transition ${
+              className={`flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition ${
                 toolTab === id
                   ? 'bg-zinc-800 text-amber-400'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -567,6 +583,82 @@ export function EditorView({
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        )}
+
+        {toolTab === 'smooth' && (
+          <div className="space-y-2.5">
+            {processingStatus && (
+              <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-amber-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{processingStatus}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!!processingStatus || frames.length < 2}
+                  onClick={onAutoStabilize}
+                  className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-zinc-950 active:scale-95 disabled:opacity-40"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Auto-Stabilize
+                </button>
+                <button
+                  type="button"
+                  disabled={!!processingStatus}
+                  onClick={onResetStabilize}
+                  className="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-zinc-300 active:bg-zinc-700"
+                >
+                  Reset
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!!processingStatus || frames.length < 2}
+                  onClick={onAutoDeflicker}
+                  className="flex items-center gap-1.5 rounded-lg bg-sky-500/20 border border-sky-500/40 px-3 py-1.5 font-semibold text-sky-300 active:scale-95 disabled:opacity-40"
+                >
+                  <Sun className="h-3.5 w-3.5" />
+                  Auto-Deflicker
+                </button>
+                <button
+                  type="button"
+                  disabled={!!processingStatus}
+                  onClick={onResetDeflicker}
+                  className="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-zinc-300 active:bg-zinc-700"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-zinc-400">Deflicker</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round((project.deflickerStrength ?? 1) * 100)}
+                onChange={(e) =>
+                  onUpdateProject({ deflickerStrength: Number(e.target.value) / 100 })
+                }
+                className="flex-1"
+              />
+              <span className="w-9 text-right font-mono text-zinc-200">
+                {Math.round((project.deflickerStrength ?? 1) * 100)}%
+              </span>
+              {activeFrame && activeFrame.exposureGain !== undefined && activeFrame.exposureGain !== 1 && (
+                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                  {activeFrame.exposureGain > 1 ? '+' : ''}
+                  {Math.round((activeFrame.exposureGain - 1) * 100)}%
+                </span>
+              )}
             </div>
           </div>
         )}

@@ -6,15 +6,17 @@ import {
   ImagePlus,
   Layers,
 } from 'lucide-react';
-import type {
-  AppMode,
-  FrameRecord,
-  FrameTransform,
-  OnionConfig,
-  ProjectRecord,
+import {
+  DEFAULT_TRANSFORM,
+  type AppMode,
+  type FrameRecord,
+  type FrameTransform,
+  type OnionConfig,
+  type ProjectRecord,
 } from './types';
 import {
   addFrames,
+  bulkUpdateExposureGains,
   bulkUpdateTransforms,
   createProject,
   deleteFrame,
@@ -31,6 +33,8 @@ import {
   sortFilesNaturally,
   type IngestedFrame,
 } from './engine/imageIngest';
+import { analyzeStabilization } from './engine/stabilize';
+import { analyzeDeflicker } from './engine/deflicker';
 import { EditorView } from './components/EditorView';
 import { CaptureView } from './components/CaptureView';
 import { ExportView } from './components/ExportView';
@@ -48,6 +52,7 @@ export function App() {
 
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
+  const [processingStatus, setProcessingStatus] = useState<string | null>(null);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
@@ -223,6 +228,66 @@ export function App() {
     void updateFrame(frameId, { hold });
   }, []);
 
+  const handleAutoStabilize = useCallback(async () => {
+    if (frames.length < 2) return;
+    setProcessingStatus('Analyzing tripod jitter…');
+    try {
+      const res = await analyzeStabilization(frames, {
+        autoZoom: true,
+        onProgress: (done, total) =>
+          setProcessingStatus(`Stabilizing frame ${done}/${total}…`),
+      });
+      const map = new Map(res.updates.map((u) => [u.id, u.transform]));
+      setFrames((prev) =>
+        prev.map((f) => ({ ...f, transform: map.get(f.id) ?? f.transform })),
+      );
+      await bulkUpdateTransforms(res.updates);
+      setProcessingStatus(
+        `Stabilized (max ${res.maxShiftPx}px · ${Math.round(res.appliedZoom * 100)}% crop)`,
+      );
+      window.setTimeout(() => setProcessingStatus(null), 2600);
+    } catch (err) {
+      setProcessingStatus(
+        err instanceof Error ? `Stabilize failed: ${err.message}` : 'Stabilize failed',
+      );
+      window.setTimeout(() => setProcessingStatus(null), 3000);
+    }
+  }, [frames]);
+
+  const handleResetStabilize = useCallback(async () => {
+    const updates = frames.map((f) => ({ id: f.id, transform: { ...DEFAULT_TRANSFORM } }));
+    setFrames((prev) => prev.map((f) => ({ ...f, transform: { ...DEFAULT_TRANSFORM } })));
+    await bulkUpdateTransforms(updates);
+  }, [frames]);
+
+  const handleAutoDeflicker = useCallback(async () => {
+    if (frames.length < 2) return;
+    setProcessingStatus('Measuring lighting flicker…');
+    try {
+      const res = await analyzeDeflicker(frames, (done, total) =>
+        setProcessingStatus(`Deflickering frame ${done}/${total}…`),
+      );
+      const map = new Map(res.updates.map((u) => [u.id, u.exposureGain]));
+      setFrames((prev) =>
+        prev.map((f) => ({ ...f, exposureGain: map.get(f.id) ?? 1 })),
+      );
+      await bulkUpdateExposureGains(res.updates);
+      setProcessingStatus(`Deflickered (max ±${res.maxCorrectionPct}% exposure)`);
+      window.setTimeout(() => setProcessingStatus(null), 2600);
+    } catch (err) {
+      setProcessingStatus(
+        err instanceof Error ? `Deflicker failed: ${err.message}` : 'Deflicker failed',
+      );
+      window.setTimeout(() => setProcessingStatus(null), 3000);
+    }
+  }, [frames]);
+
+  const handleResetDeflicker = useCallback(async () => {
+    const updates = frames.map((f) => ({ id: f.id, exposureGain: 1 }));
+    setFrames((prev) => prev.map((f) => ({ ...f, exposureGain: 1 })));
+    await bulkUpdateExposureGains(updates);
+  }, [frames]);
+
   const handleCreateProject = async (name: string) => {
     const created = await createProject(name);
     await refreshProjects();
@@ -298,6 +363,7 @@ export function App() {
             activeIndex={activeIndex}
             isImporting={isImporting}
             importProgress={importProgress}
+            processingStatus={processingStatus}
             onSelectFrame={setActiveIndex}
             onImportClick={() => fileInputRef.current?.click()}
             onGoCapture={() => setMode('capture')}
@@ -305,6 +371,10 @@ export function App() {
             onUpdateProject={(patch) => void handleUpdateProject(patch)}
             onUpdateFrameTransform={handleUpdateFrameTransform}
             onApplyTransformToFollowing={handleApplyTransformToFollowing}
+            onAutoStabilize={() => void handleAutoStabilize()}
+            onResetStabilize={() => void handleResetStabilize()}
+            onAutoDeflicker={() => void handleAutoDeflicker()}
+            onResetDeflicker={() => void handleResetDeflicker()}
             onMoveFrame={(from, to) => void handleMoveFrame(from, to)}
             onDuplicateFrame={(idx) => void handleDuplicateFrame(idx)}
             onDeleteFrame={(id) => void handleDeleteFrame(id)}
