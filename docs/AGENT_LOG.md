@@ -70,3 +70,17 @@
   - Capped video clip extraction at 300 frames per clip (25s at 12fps) with explicit `<video>` src teardown to keep mobile Safari memory safe.
 - **Next steps**:
   - Test end-to-end on real stop-motion footage (import clip -> auto-brew clean plate or chroma-green mask -> export MP4).
+
+## 2026-12-20 — Unraid SAM2.1 GPU Object Tracking + Slide-In Menu & Status Dot
+- **Agent**: Antigravity
+- **Summary of changes**:
+  - Added `server/sam2/` (FastAPI + SAM2.1 Tiny on `pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime`, Pascal `sm_61` compatible with CPU state offloading for 4 GB Quadro P1000 VRAM) exposing `GET /health`, `GET /auth/verify`, `POST /preview`, and `POST /track` on port `8795` with Bearer token auth and CORS.
+  - Added `.github/workflows/sam2-image.yml` to build and publish `ghcr.io/swamp2k/brickskin-sam:latest` with OCI labels so Unraid Docker auto-detects image updates.
+  - Added `src/engine/samClient.ts` for recurring `/health` checks (defaulting to `https://brickskingpu.jeppesen.cc`), token verification, 1-frame preview, and full-timeline tracking.
+  - Updated `src/App.tsx` top bar with a clear slide-in menu button (`PanelLeft` icon + project name) and a recurring green/red status dot indicating whether Unraid object tracking is online.
+  - Updated `src/components/ProjectDrawer.tsx` with a login-gated Object Tracking section (server URL configuration stays hidden behind the Bearer token login).
+  - Added minimal `Track object` flow in `src/components/EditorView.tsx` (only shown when online + signed in): tap `+ Keep` / `− Exclude` pins on a frame → `Preview frame` → `Approve & track all`, writing removal masks directly into `frame.maskBlob`.
+- **Gotchas / Decisions**:
+  - SAM2 returns removal masks (alpha 255 = background, alpha 0 = kept object) so tracked cutouts plug straight into BrickSkin's existing `maskBlob` + Erase/Restore brush + MP4 exporter with zero compositor changes.
+- **Next steps**:
+  - Pull/run `ghcr.io/swamp2k/brickskin-sam:latest` on `tower` with `--gpus all` on port `8795` and route `brickskingpu.jeppesen.cc` in Cloudflare Tunnel.

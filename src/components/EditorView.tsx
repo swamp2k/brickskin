@@ -33,9 +33,10 @@ import {
   computeCanvasSize,
   expandTimeline,
 } from '../engine/compositor';
+import type { SamPoint } from '../engine/samClient';
 import { Filmstrip } from './Filmstrip';
 
-type ToolTab = 'mask' | 'onion' | 'align' | 'polish' | 'timing';
+type ToolTab = 'mask' | 'track' | 'onion' | 'align' | 'polish' | 'timing';
 type BrushMode = 'erase' | 'restore';
 
 interface EditorViewProps {
@@ -56,6 +57,9 @@ interface EditorViewProps {
   onCarryMaskForward: (fromIndex: number, maskBlob: Blob | undefined, count?: number) => void;
   onUseFrameAsCleanPlate: (frame: FrameRecord) => void;
   onAutoBrewCleanPlate: () => void;
+  samAvailable: boolean;
+  onSamPreview: (points: SamPoint[]) => Promise<boolean>;
+  onSamTrackAll: (points: SamPoint[]) => Promise<boolean>;
   onAutoStabilize: () => void;
   onResetStabilize: () => void;
   onAutoDeflicker: () => void;
@@ -116,6 +120,9 @@ export function EditorView({
   onCarryMaskForward,
   onUseFrameAsCleanPlate,
   onAutoBrewCleanPlate,
+  samAvailable,
+  onSamPreview,
+  onSamTrackAll,
   onAutoStabilize,
   onResetStabilize,
   onAutoDeflicker,
@@ -140,6 +147,9 @@ export function EditorView({
   const [activeTool, setActiveTool] = useState<ToolTab>('mask');
   const [brushMode, setBrushMode] = useState<BrushMode>('erase');
   const [brushRadius, setBrushRadius] = useState(26);
+  const [trackPointLabel, setTrackPointLabel] = useState<1 | 0>(1);
+  const [trackPoints, setTrackPoints] = useState<SamPoint[]>([]);
+  const [trackPreviewVerified, setTrackPreviewVerified] = useState(false);
   const [undoDepth, setUndoDepth] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [nudgeStep, setNudgeStep] = useState<1 | 5>(1);
@@ -321,6 +331,19 @@ export function EditorView({
     }
   }, [frames.length, isPlaying]);
 
+  // If object tracking goes offline/signed out while selected, return to Mask rig
+  useEffect(() => {
+    if (!samAvailable && activeTool === 'track') {
+      setActiveTool('mask');
+    }
+  }, [samAvailable, activeTool]);
+
+  // Reset track points when switching frames
+  useEffect(() => {
+    setTrackPoints([]);
+    setTrackPreviewVerified(false);
+  }, [activeFrame?.id]);
+
   // Synchronous stage draw helper (also invoked directly during 60fps brush strokes)
   const drawStageNow = useCallback(() => {
     const canvas = canvasRef.current;
@@ -493,6 +516,16 @@ export function EditorView({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!activeFrame || isPlaying) return;
 
+    if (activeTool === 'track' && samAvailable) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      setTrackPoints((prev) => [...prev, { x, y, label: trackPointLabel }]);
+      setTrackPreviewVerified(false);
+      return;
+    }
+
     if (activeTool === 'mask') {
       const mc = ensureMaskCanvas(canvasSize.width, canvasSize.height);
       const mctx = mc.getContext('2d');
@@ -622,6 +655,7 @@ export function EditorView({
       className="cursor-pointer appearance-none rounded-full border border-hairline bg-keycap px-3 py-1.5 text-[12.5px] font-semibold whitespace-nowrap text-chalk outline-none transition hover:bg-keycap-hover"
     >
       <option value="mask">Mask rig</option>
+      {samAvailable && <option value="track">Track object</option>}
       <option value="onion">Onion skin</option>
       <option value="align">Align</option>
       <option value="polish">Polish</option>
@@ -647,13 +681,34 @@ export function EditorView({
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
             className={`block h-full w-full ${
-              activeTool === 'mask' && !isPlaying
+              (activeTool === 'mask' || activeTool === 'track') && !isPlaying
                 ? 'cursor-crosshair touch-none'
                 : activeTool === 'align' && !isPlaying
                   ? 'cursor-grab touch-none active:cursor-grabbing'
                   : ''
             }`}
           />
+
+          {/* Interactive Track Object keep/exclude pins */}
+          {activeTool === 'track' &&
+            trackPoints.map((pt, idx) => (
+              <button
+                key={`${pt.x}-${pt.y}-${idx}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTrackPoints((prev) => prev.filter((_, i) => i !== idx));
+                  setTrackPreviewVerified(false);
+                }}
+                style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+                className={`absolute z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold text-white shadow-md transition hover:scale-110 ${
+                  pt.label === 1 ? 'bg-emerald-500' : 'bg-brick'
+                }`}
+                title="Tap dot to remove"
+              >
+                {pt.label === 1 ? '+' : '−'}
+              </button>
+            ))}
         </div>
 
         {/* Transient status / processing toast */}
@@ -802,6 +857,97 @@ export function EditorView({
                     title="Brush size"
                     className="range-brick w-[72px] cursor-pointer min-[720px]:w-[88px]"
                   />
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeTool === 'track' && samAvailable && (
+            <>
+              <div className="flex w-full items-center justify-between gap-1.5 min-[720px]:w-auto">
+                {toolSelectEl}
+
+                <div className="flex items-center gap-0.5 rounded-full border border-white/5 bg-mat p-[3px]">
+                  <button
+                    type="button"
+                    onClick={() => setTrackPointLabel(1)}
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                      trackPointLabel === 1
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-muted-ink hover:text-chalk'
+                    }`}
+                  >
+                    + Keep
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrackPointLabel(0)}
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                      trackPointLabel === 0
+                        ? 'bg-brick text-white'
+                        : 'text-muted-ink hover:text-chalk'
+                    }`}
+                  >
+                    − Exclude
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={trackPoints.length === 0 || !!processingStatus}
+                  onClick={() => {
+                    setTrackPoints([]);
+                    setTrackPreviewVerified(false);
+                  }}
+                  className="rounded-full border border-hairline bg-mat px-2.5 py-1 text-[11px] font-medium text-muted-ink hover:bg-keycap hover:text-chalk disabled:opacity-35"
+                >
+                  Clear
+                </button>
+              </div>
+
+              <span className="hidden h-[18px] w-px bg-hairline min-[720px]:block" />
+
+              <div className="flex w-full items-center justify-between gap-1.5 min-[720px]:w-auto">
+                <span className="font-mono text-[11px] text-muted-ink">
+                  {trackPoints.length === 0
+                    ? 'Tap object'
+                    : `${trackPoints.length} ${trackPoints.length === 1 ? 'dot' : 'dots'}`}
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={trackPoints.length === 0 || !!processingStatus}
+                    onClick={async () => {
+                      const ok = await onSamPreview(trackPoints);
+                      if (ok) setTrackPreviewVerified(true);
+                    }}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition disabled:opacity-40 ${
+                      trackPreviewVerified
+                        ? 'bg-keycap text-chalk hover:bg-keycap-hover'
+                        : 'bg-brick text-white hover:brightness-110'
+                    }`}
+                  >
+                    {trackPreviewVerified ? 'Re-preview' : 'Preview frame'}
+                  </button>
+
+                  {trackPreviewVerified && (
+                    <button
+                      type="button"
+                      disabled={trackPoints.length === 0 || !!processingStatus}
+                      onClick={async () => {
+                        const ok = await onSamTrackAll(trackPoints);
+                        if (ok) {
+                          setTrackPoints([]);
+                          setTrackPreviewVerified(false);
+                          setActiveTool('mask');
+                        }
+                      }}
+                      className="rounded-full bg-emerald-500 px-3 py-1 text-xs font-semibold whitespace-nowrap text-mat transition hover:brightness-110 disabled:opacity-40"
+                    >
+                      Approve & track all
+                    </button>
+                  )}
                 </div>
               </div>
             </>

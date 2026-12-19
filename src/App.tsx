@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ImagePlus } from 'lucide-react';
+import { ImagePlus, PanelLeft } from 'lucide-react';
 import {
   DEFAULT_TRANSFORM,
   type AppMode,
@@ -32,6 +32,17 @@ import {
 } from './engine/imageIngest';
 import { computeCanvasSize } from './engine/compositor';
 import { brewMedianCleanPlate, renderFrameAsCleanPlate } from './engine/cleanPlate';
+import {
+  checkSamHealth,
+  loadSamConfig,
+  requestSamPreview,
+  requestSamTrack,
+  saveSamConfig,
+  verifySamToken,
+  type SamConfig,
+  type SamHealth,
+  type SamPoint,
+} from './engine/samClient';
 import { analyzeStabilization } from './engine/stabilize';
 import { analyzeDeflicker } from './engine/deflicker';
 import { EditorView } from './components/EditorView';
@@ -52,6 +63,52 @@ export function App() {
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [processingStatus, setProcessingStatus] = useState<string | null>(null);
+
+  // Unraid SAM2 object tracking state (recurring /health check + login gate)
+  const [samConfig, setSamConfig] = useState<SamConfig>(() => loadSamConfig());
+  const [samHealth, setSamHealth] = useState<SamHealth>({ online: false, ready: false });
+  const samSignedIn = Boolean(samConfig.token);
+
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      const h = await checkSamHealth(samConfig.serverUrl);
+      if (!cancelled) setSamHealth(h);
+    };
+    void poll();
+    const interval = window.setInterval(() => void poll(), 30_000);
+    const onFocus = () => void poll();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [samConfig.serverUrl]);
+
+  const handleSamLogin = useCallback(
+    async (token: string) => {
+      const res = await verifySamToken(samConfig.serverUrl, token);
+      if (res.ok) {
+        const next = saveSamConfig({ token });
+        setSamConfig(next);
+        const h = await checkSamHealth(next.serverUrl);
+        setSamHealth(h);
+      }
+      return res;
+    },
+    [samConfig.serverUrl],
+  );
+
+  const handleSamLogout = useCallback(() => {
+    const next = saveSamConfig({ token: '' });
+    setSamConfig(next);
+  }, []);
+
+  const handleSamUpdateUrl = useCallback((serverUrl: string) => {
+    const next = saveSamConfig({ serverUrl });
+    setSamConfig(next);
+  }, []);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
@@ -385,6 +442,102 @@ export function App() {
     [handleUpdateProject],
   );
 
+  const handleSamPreview = useCallback(
+    async (points: SamPoint[]): Promise<boolean> => {
+      if (!activeProject || !samSignedIn || points.length === 0) return false;
+      const frame = frames[activeIndex];
+      if (!frame) return false;
+      setProcessingStatus('Previewing cutout on GPU…');
+      try {
+        const size = computeCanvasSize(frames, activeProject.aspectRatio, 1080);
+        const fit = activeProject.aspectRatio === 'auto' ? 'contain' : 'cover';
+        const maskBlob = await requestSamPreview(
+          samConfig.serverUrl,
+          samConfig.token,
+          frame,
+          size.width,
+          size.height,
+          fit,
+          activeProject.deflickerStrength ?? 1,
+          points,
+        );
+        handleUpdateFrameMask(frame.id, maskBlob);
+        if (activeProject.maskFillMode === 'clean-plate' && !activeProject.cleanPlateBlob) {
+          await handleUpdateProject({ maskFillMode: 'chroma-green' });
+        }
+        setProcessingStatus(null);
+        return true;
+      } catch (err) {
+        setProcessingStatus(
+          err instanceof Error ? err.message : 'Preview failed',
+        );
+        window.setTimeout(() => setProcessingStatus(null), 2800);
+        return false;
+      }
+    },
+    [
+      activeIndex,
+      activeProject,
+      frames,
+      handleUpdateFrameMask,
+      handleUpdateProject,
+      samConfig.serverUrl,
+      samConfig.token,
+      samSignedIn,
+    ],
+  );
+
+  const handleSamTrackAll = useCallback(
+    async (points: SamPoint[]): Promise<boolean> => {
+      if (!activeProject || !samSignedIn || frames.length === 0 || points.length === 0) {
+        return false;
+      }
+      setProcessingStatus('Preparing frames for GPU tracking…');
+      try {
+        const size = computeCanvasSize(frames, activeProject.aspectRatio, 1080);
+        const fit = activeProject.aspectRatio === 'auto' ? 'contain' : 'cover';
+        const maskBlobs = await requestSamTrack(
+          samConfig.serverUrl,
+          samConfig.token,
+          frames,
+          activeIndex,
+          size.width,
+          size.height,
+          fit,
+          activeProject.deflickerStrength ?? 1,
+          points,
+          (status) => setProcessingStatus(status),
+        );
+        const updates = frames.map((f, idx) => ({
+          id: f.id,
+          maskBlob: maskBlobs[idx],
+        }));
+        const map = new Map(updates.map((u) => [u.id, u.maskBlob]));
+        setFrames((prev) =>
+          prev.map((f) => ({ ...f, maskBlob: map.get(f.id) ?? f.maskBlob })),
+        );
+        await bulkUpdateMasks(updates);
+        setProcessingStatus(`Tracked object across ${frames.length} frames`);
+        window.setTimeout(() => setProcessingStatus(null), 2400);
+        return true;
+      } catch (err) {
+        setProcessingStatus(
+          err instanceof Error ? err.message : 'Tracking failed',
+        );
+        window.setTimeout(() => setProcessingStatus(null), 3000);
+        return false;
+      }
+    },
+    [
+      activeIndex,
+      activeProject,
+      frames,
+      samConfig.serverUrl,
+      samConfig.token,
+      samSignedIn,
+    ],
+  );
+
   const handleCreateProject = async (name: string) => {
     const created = await createProject(name);
     await refreshProjects();
@@ -425,21 +578,49 @@ export function App() {
         onChange={(e) => void handleImportFiles(e.target.files)}
       />
 
-      {/* Ultra-minimal single-line top bar (Option B) — never wraps on narrow phones */}
-      <header className="safe-top flex h-[46px] shrink-0 items-center justify-between gap-2 bg-mat px-3.5">
+      {/* Ultra-minimal single-line top bar (Option B) — clear slide-in menu + GPU status dot */}
+      <header className="safe-top flex h-[46px] shrink-0 items-center justify-between gap-2 bg-mat px-3">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="flex min-w-0 items-center gap-2 rounded-md py-1 text-left transition hover:opacity-90 active:scale-[0.98]"
-            aria-label="Open projects"
-            title={activeProject?.name ?? 'Projects'}
+            className="flex h-[30px] min-w-0 items-center gap-1.5 rounded-lg border border-hairline bg-slate-abs px-2 text-left transition hover:bg-keycap active:scale-[0.98]"
+            aria-label="Open menu and projects"
+            title="Menu & Projects"
           >
-            <span className="h-[9px] w-[9px] shrink-0 rounded-[3px] bg-brick" />
-            <span className="truncate text-sm font-semibold text-chalk">
+            <PanelLeft className="h-3.5 w-3.5 shrink-0 text-muted-ink" />
+            <span className="truncate text-xs font-semibold text-chalk">
               {activeProject?.name ?? 'BrickSkin'}
             </span>
           </button>
+
+          {/* Green / Red recurring health dot for Unraid Object Tracking */}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition hover:bg-slate-abs"
+            title={
+              samHealth.online
+                ? samHealth.ready
+                  ? `Object tracking online (${samHealth.gpu ?? 'GPU'})`
+                  : 'Object tracking loading model…'
+                : 'Object tracking offline'
+            }
+            aria-label={
+              samHealth.online ? 'Object tracking online' : 'Object tracking offline'
+            }
+          >
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                samHealth.online
+                  ? samHealth.ready
+                    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                    : 'animate-pulse bg-amber-400'
+                  : 'bg-brick'
+              }`}
+            />
+          </button>
+
           {activeProject && frames.length > 0 && (
             <span className="shrink-0 font-mono text-xs tabular-nums whitespace-nowrap text-muted-ink">
               {String(Math.min(frames.length, activeIndex + 1)).padStart(2, '0')}/
@@ -513,6 +694,9 @@ export function App() {
             onCarryMaskForward={handleCarryMaskForward}
             onUseFrameAsCleanPlate={(frame) => void handleUseFrameAsCleanPlate(frame)}
             onAutoBrewCleanPlate={() => void handleAutoBrewCleanPlate()}
+            samAvailable={samHealth.online && samHealth.ready && samSignedIn}
+            onSamPreview={handleSamPreview}
+            onSamTrackAll={handleSamTrackAll}
             onAutoStabilize={() => void handleAutoStabilize()}
             onResetStabilize={() => void handleResetStabilize()}
             onAutoDeflicker={() => void handleAutoDeflicker()}
@@ -546,11 +730,17 @@ export function App() {
         )}
       </main>
 
-      {/* Project Drawer */}
+      {/* Slide-in Menu & Project Drawer */}
       <ProjectDrawer
         open={drawerOpen}
         projects={projects}
         activeProjectId={activeProjectId}
+        samHealth={samHealth}
+        samConfig={samConfig}
+        samSignedIn={samSignedIn}
+        onSamLogin={handleSamLogin}
+        onSamLogout={handleSamLogout}
+        onSamUpdateUrl={handleSamUpdateUrl}
         onClose={() => setDrawerOpen(false)}
         onSelect={setActiveProjectId}
         onCreate={(name) => void handleCreateProject(name)}
