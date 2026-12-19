@@ -24,7 +24,6 @@ export interface ExportOptions {
   smoothingMode?: SmoothingMode;
   deflickerStrength?: number;
   maskFillMode?: MaskFillMode;
-  maskInvert?: boolean;
   cleanPlateBlob?: Blob;
   onProgress?: (completed: number, total: number, status: string) => void;
   signal?: AbortSignal;
@@ -97,7 +96,6 @@ async function renderSlotToCanvas(
   aspectRatio: AspectRatioOption,
   deflickerStrength: number,
   maskFillMode: MaskFillMode,
-  maskInvert: boolean,
   cleanPlateBitmap: ImageBitmap | null,
 ): Promise<void> {
   const prevNeeded = effectiveOnion.enabled ? Math.min(5, effectiveOnion.prevCount) : 0;
@@ -112,7 +110,6 @@ async function renderSlotToCanvas(
     getBitmap: (f) => cache.getSync(f.id),
     getMask: (f) => cache.getMaskSync(f.id, f.maskBlob),
     maskFillMode,
-    maskInvert,
     cleanPlateBitmap,
     onion: effectiveOnion,
     forExport: true,
@@ -135,7 +132,6 @@ async function exportWithWebCodecs(
     smoothingMode = 'off',
     deflickerStrength = 1,
     maskFillMode = 'chroma-green',
-    maskInvert = false,
     cleanPlateBlob,
     onProgress,
     signal,
@@ -221,7 +217,6 @@ async function exportWithWebCodecs(
         options.aspectRatio,
         deflickerStrength,
         maskFillMode,
-        maskInvert,
         cleanPlateBitmap,
       );
 
@@ -244,7 +239,6 @@ async function exportWithWebCodecs(
             options.aspectRatio,
             deflickerStrength,
             maskFillMode,
-            maskInvert,
             cleanPlateBitmap,
           );
           if (interpolator) {
@@ -303,7 +297,6 @@ async function exportWithMediaRecorder(
     smoothingMode = 'off',
     deflickerStrength = 1,
     maskFillMode = 'chroma-green',
-    maskInvert = false,
     cleanPlateBlob,
     onProgress,
     signal,
@@ -372,7 +365,6 @@ async function exportWithMediaRecorder(
         options.aspectRatio,
         deflickerStrength,
         maskFillMode,
-        maskInvert,
         cleanPlateBitmap,
       );
       outBuf.ctx.drawImage(bufA.canvas, 0, 0);
@@ -396,7 +388,6 @@ async function exportWithMediaRecorder(
             options.aspectRatio,
             deflickerStrength,
             maskFillMode,
-            maskInvert,
             cleanPlateBitmap,
           );
           if (interpolator) {

@@ -120,7 +120,6 @@ export function ExportView({
           getBitmap: (f) => cache.getSync(f.id),
           getMask: (f) => cache.getMaskSync(f.id, f.maskBlob),
           maskFillMode: project.maskFillMode ?? 'chroma-green',
-          maskInvert: Boolean(project.maskInvert),
           cleanPlateBitmap,
           onion: project.bakeOnion
             ? { ...project.onion, enabled: true, nextCount: 0 }
@@ -146,7 +145,6 @@ export function ExportView({
     project.onion,
     project.deflickerStrength,
     project.maskFillMode,
-    project.maskInvert,
     project.cleanPlateBlob,
   ]);
 
@@ -168,7 +166,6 @@ export function ExportView({
         smoothingMode,
         deflickerStrength: project.deflickerStrength ?? 1,
         maskFillMode: project.maskFillMode ?? 'chroma-green',
-        maskInvert: Boolean(project.maskInvert),
         cleanPlateBlob: project.cleanPlateBlob,
         signal: controller.signal,
         onProgress: (completed, total, status) => {
