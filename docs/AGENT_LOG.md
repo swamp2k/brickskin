@@ -70,3 +70,18 @@
   - Capped video clip extraction at 300 frames per clip (25s at 12fps) with explicit `<video>` src teardown to keep mobile Safari memory safe.
 - **Next steps**:
   - Test end-to-end on real stop-motion footage (import clip -> auto-brew clean plate or chroma-green mask -> export MP4).
+
+## 2026-12-19 — Auto Cutout (Chroma Key + Clean Plate Diff) & Keep/Invert Mode
+- **Agent**: Antigravity
+- **Summary of changes**:
+  - Added `maskInvert?: boolean` on `ProjectRecord` (`src/types.ts`) and updated `applyMaskPatch` / `composeFrameToCanvas` (`src/engine/compositor.ts`), `src/engine/exporter.ts`, and `src/components/ExportView.tsx` so masks can operate in either **Remove** mode (mask marks background/rig to remove) or **Keep** mode (mask marks foreground objects to keep, flooding everything else with Chroma Green / Clean Plate).
+  - Created `src/engine/autoMask.ts` + Vitest tests (`src/engine/autoMask.test.ts`):
+    - Multi-point YCbCr Chroma Key (`computeChromaKeyMaskPixels`, `generateChromaKeyMaskBlob`, `sampleFrameColorAt`) with tolerance slider and 3×3 despeckle cleanup.
+    - Clean Plate Difference Cutout (`computeDifferenceMaskPixels`, `generateDifferenceMaskBlob`, `renderCleanPlateRgba`) comparing each frame against the project's clean plate (auto-brewing a median clean plate if none exists yet).
+  - Added the **Auto cutout** tool tab (`Chroma` eyedropper + up to 3 color swatches + tolerance, `Diff plate` sensitivity, `Frame` / `All` apply, `Keep`/`Invert` toggle, `Undo`) and `Keep`/`Invert` mode toggle (relabeling `Erase | Restore` to `Keep | Cut`) inside Option B's Floating Studio Pill in `src/components/EditorView.tsx` and `src/App.tsx`.
+  - Verified `npm run typecheck`, `npm run test` (17/17 across 7 suites), `npm run build`, and headless Chromium 390×844 mobile layout checks (`mask`, `cutout-chroma`, `cutout-diff` all have `scrollWidth === 360`, zero overflow).
+- **Gotchas / Decisions**:
+  - Applying Diff plate cutout automatically switches `maskFillMode` to `'chroma-green'` if it was set to `'clean-plate'` so the removed background immediately shows `#00FF00` instead of re-drawing the clean plate over itself.
+  - Every single-frame auto-mask pushes onto the per-frame Undo stack so users can revert or immediately refine with the manual brush.
+- **Next steps**:
+  - Commit and push to `main` to deploy to `https://brickskin.pages.dev`.

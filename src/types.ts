@@ -46,6 +46,8 @@ export interface ProjectRecord {
   cleanPlateBlob?: Blob;
   /** How painted rig masks are filled in preview and export */
   maskFillMode?: MaskFillMode;
+  /** When true, painted mask marks areas to KEEP instead of areas to REMOVE */
+  maskInvert?: boolean;
   createdAt: number;
   updatedAt: number;
 }

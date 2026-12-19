@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Layers,
   Loader2,
+  Pipette,
   RotateCcw,
   RotateCw,
   Sparkles,
@@ -33,10 +34,12 @@ import {
   computeCanvasSize,
   expandTimeline,
 } from '../engine/compositor';
+import { rgbToHex, sampleFrameColorAt, type RgbColor } from '../engine/autoMask';
 import { Filmstrip } from './Filmstrip';
 
-type ToolTab = 'mask' | 'onion' | 'align' | 'polish' | 'timing';
+type ToolTab = 'mask' | 'cutout' | 'onion' | 'align' | 'polish' | 'timing';
 type BrushMode = 'erase' | 'restore';
+type CutoutMode = 'chroma' | 'diff';
 
 interface EditorViewProps {
   project: ProjectRecord;
@@ -56,6 +59,8 @@ interface EditorViewProps {
   onCarryMaskForward: (fromIndex: number, maskBlob: Blob | undefined, count?: number) => void;
   onUseFrameAsCleanPlate: (frame: FrameRecord) => void;
   onAutoBrewCleanPlate: () => void;
+  onAutoChromaKey: (colors: RgbColor[], tolerance: number, scope: 'current' | 'all') => void;
+  onAutoDiffCutout: (sensitivity: number, scope: 'current' | 'all') => void;
   onAutoStabilize: () => void;
   onResetStabilize: () => void;
   onAutoDeflicker: () => void;
@@ -116,6 +121,8 @@ export function EditorView({
   onCarryMaskForward,
   onUseFrameAsCleanPlate,
   onAutoBrewCleanPlate,
+  onAutoChromaKey,
+  onAutoDiffCutout,
   onAutoStabilize,
   onResetStabilize,
   onAutoDeflicker,
@@ -140,6 +147,11 @@ export function EditorView({
   const [activeTool, setActiveTool] = useState<ToolTab>('mask');
   const [brushMode, setBrushMode] = useState<BrushMode>('erase');
   const [brushRadius, setBrushRadius] = useState(26);
+  const [cutoutMode, setCutoutMode] = useState<CutoutMode>('chroma');
+  const [pickingColor, setPickingColor] = useState(true);
+  const [pickedColors, setPickedColors] = useState<RgbColor[]>([{ r: 34, g: 177, b: 76 }]);
+  const [chromaTolerance, setChromaTolerance] = useState(36);
+  const [diffSensitivity, setDiffSensitivity] = useState(55);
   const [undoDepth, setUndoDepth] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [nudgeStep, setNudgeStep] = useState<1 | 5>(1);
@@ -172,6 +184,7 @@ export function EditorView({
 
   const activeFrame = frames[activeIndex];
   const maskFillMode: MaskFillMode = project.maskFillMode ?? 'chroma-green';
+  const maskInvert = Boolean(project.maskInvert);
   const smoothingMode: SmoothingMode = project.smoothingMode ?? 'off';
 
   const slots = useMemo(() => expandTimeline(frames), [frames]);
@@ -347,6 +360,7 @@ export function EditorView({
         return cache.getMaskSync(f.id, f.maskBlob);
       },
       maskFillMode,
+      maskInvert,
       cleanPlateBitmap: cleanPlateBitmapRef.current,
       onion:
         isPlaying && !project.bakeOnion
@@ -362,6 +376,7 @@ export function EditorView({
     canvasSize.width,
     canvasSize.height,
     maskFillMode,
+    maskInvert,
     project.onion,
     project.aspectRatio,
     project.bakeOnion,
@@ -412,7 +427,11 @@ export function EditorView({
   // Keyboard shortcut: Cmd/Ctrl+Z for mask undo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && activeTool === 'mask') {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'z' &&
+        (activeTool === 'mask' || activeTool === 'cutout')
+      ) {
         e.preventDefault();
         handleUndoMask();
       }
@@ -420,6 +439,18 @@ export function EditorView({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTool, handleUndoMask]);
+
+  const pushCurrentMaskUndo = useCallback(() => {
+    if (!activeFrame) return;
+    const mc = ensureMaskCanvas(canvasSize.width, canvasSize.height);
+    const mctx = mc.getContext('2d');
+    if (!mctx) return;
+    const stack = undoStacksRef.current.get(activeFrame.id) ?? [];
+    stack.push(mctx.getImageData(0, 0, mc.width, mc.height));
+    if (stack.length > MAX_UNDO_PER_FRAME) stack.shift();
+    undoStacksRef.current.set(activeFrame.id, stack);
+    setUndoDepth(stack.length);
+  }, [activeFrame, canvasSize.width, canvasSize.height, ensureMaskCanvas]);
 
   const handleClearFrameMask = useCallback(
     (frameId: string) => {
@@ -493,16 +524,32 @@ export function EditorView({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!activeFrame || isPlaying) return;
 
+    if (activeTool === 'cutout' && cutoutMode === 'chroma' && pickingColor) {
+      const pt = getCanvasPoint(e);
+      const fit = project.aspectRatio === 'auto' ? 'contain' : 'cover';
+      void sampleFrameColorAt(
+        activeFrame,
+        canvasSize.width,
+        canvasSize.height,
+        pt.x,
+        pt.y,
+        fit,
+        project.deflickerStrength ?? 1,
+      ).then((color) => {
+        pushCurrentMaskUndo();
+        const nextColors =
+          pickedColors.length >= 3
+            ? [...pickedColors.slice(1), color]
+            : [...pickedColors, color];
+        setPickedColors(nextColors);
+        onAutoChromaKey(nextColors, chromaTolerance, 'current');
+        showToast(`Picked ${rgbToHex(color)}`, 1400);
+      });
+      return;
+    }
+
     if (activeTool === 'mask') {
-      const mc = ensureMaskCanvas(canvasSize.width, canvasSize.height);
-      const mctx = mc.getContext('2d');
-      if (mctx) {
-        const stack = undoStacksRef.current.get(activeFrame.id) ?? [];
-        stack.push(mctx.getImageData(0, 0, mc.width, mc.height));
-        if (stack.length > MAX_UNDO_PER_FRAME) stack.shift();
-        undoStacksRef.current.set(activeFrame.id, stack);
-        setUndoDepth(stack.length);
-      }
+      pushCurrentMaskUndo();
       paintingRef.current = true;
       maskFrameIdRef.current = activeFrame.id;
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -622,6 +669,7 @@ export function EditorView({
       className="cursor-pointer appearance-none rounded-full border border-hairline bg-keycap px-3 py-1.5 text-[12.5px] font-semibold whitespace-nowrap text-chalk outline-none transition hover:bg-keycap-hover"
     >
       <option value="mask">Mask rig</option>
+      <option value="cutout">Auto cutout</option>
       <option value="onion">Onion skin</option>
       <option value="align">Align</option>
       <option value="polish">Polish</option>
@@ -647,7 +695,8 @@ export function EditorView({
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
             className={`block h-full w-full ${
-              activeTool === 'mask' && !isPlaying
+              (activeTool === 'mask' || (activeTool === 'cutout' && cutoutMode === 'chroma' && pickingColor)) &&
+              !isPlaying
                 ? 'cursor-crosshair touch-none'
                 : activeTool === 'align' && !isPlaying
                   ? 'cursor-grab touch-none active:cursor-grabbing'
@@ -715,7 +764,7 @@ export function EditorView({
                         : 'text-muted-ink hover:text-chalk'
                     }`}
                   >
-                    Erase
+                    {maskInvert ? 'Keep' : 'Erase'}
                   </button>
                   <button
                     type="button"
@@ -726,7 +775,7 @@ export function EditorView({
                         : 'text-muted-ink hover:text-chalk'
                     }`}
                   >
-                    Restore
+                    {maskInvert ? 'Cut' : 'Restore'}
                   </button>
                 </div>
 
@@ -787,7 +836,23 @@ export function EditorView({
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1.5 px-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateProject({ maskInvert: !maskInvert });
+                    showToast(!maskInvert ? 'Keep mode: paint what to keep' : 'Remove mode: paint what to erase', 1800);
+                  }}
+                  className={`rounded-full border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
+                    maskInvert
+                      ? 'border-stud/60 bg-stud text-mat'
+                      : 'border-hairline bg-mat text-muted-ink hover:text-chalk'
+                  }`}
+                  title="Flip between removing painted areas and keeping painted areas"
+                >
+                  {maskInvert ? 'Keep' : 'Invert'}
+                </button>
+
+                <div className="flex items-center gap-1.5 px-0.5">
                   <span
                     className="shrink-0 rounded-full border-[1.5px] border-muted-ink"
                     style={{ width: `${sizeDotPx}px`, height: `${sizeDotPx}px` }}
@@ -800,10 +865,193 @@ export function EditorView({
                     onChange={(e) => setBrushRadius(Number(e.target.value))}
                     aria-label="Brush size"
                     title="Brush size"
-                    className="range-brick w-[72px] cursor-pointer min-[720px]:w-[88px]"
+                    className="range-brick w-[60px] cursor-pointer min-[720px]:w-[82px]"
                   />
                 </div>
               </div>
+            </>
+          )}
+
+          {activeTool === 'cutout' && (
+            <>
+              <div className="flex w-full items-center justify-between gap-1.5 min-[720px]:w-auto">
+                {toolSelectEl}
+
+                <div className="flex items-center gap-0.5 rounded-full border border-white/5 bg-mat p-[3px]">
+                  <button
+                    type="button"
+                    onClick={() => setCutoutMode('chroma')}
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                      cutoutMode === 'chroma'
+                        ? 'bg-keycap text-chalk'
+                        : 'text-muted-ink hover:text-chalk'
+                    }`}
+                  >
+                    Chroma
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCutoutMode('diff')}
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                      cutoutMode === 'diff'
+                        ? 'bg-keycap text-chalk'
+                        : 'text-muted-ink hover:text-chalk'
+                    }`}
+                  >
+                    Diff plate
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateProject({ maskInvert: !maskInvert });
+                      showToast(!maskInvert ? 'Keep mode: object kept' : 'Remove mode: bg removed', 1600);
+                    }}
+                    className={`rounded-full border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
+                      maskInvert
+                        ? 'border-stud/60 bg-stud text-mat'
+                        : 'border-hairline bg-mat text-muted-ink hover:text-chalk'
+                    }`}
+                    title="Flip between Remove and Keep mask mode"
+                  >
+                    {maskInvert ? 'Keep' : 'Invert'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={undoDepth === 0}
+                    onClick={handleUndoMask}
+                    className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-hairline bg-mat text-muted-ink transition hover:bg-keycap hover:text-chalk active:scale-95 disabled:opacity-35"
+                    title="Undo mask"
+                    aria-label="Undo mask"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <span className="hidden h-[18px] w-px bg-hairline min-[720px]:block" />
+
+              {cutoutMode === 'chroma' ? (
+                <div className="flex w-full items-center justify-between gap-1.5 min-[720px]:w-auto">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setPickingColor((p) => !p)}
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition ${
+                        pickingColor
+                          ? 'border-brick bg-brick text-white'
+                          : 'border-hairline bg-mat text-muted-ink hover:text-chalk'
+                      }`}
+                      title="Tap stage to pick background color"
+                      aria-label="Pick background color"
+                    >
+                      <Pipette className="h-3.5 w-3.5" />
+                    </button>
+                    <div className="flex items-center gap-1">
+                      {pickedColors.map((c, idx) => (
+                        <button
+                          key={`${c.r}-${c.g}-${c.b}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            if (pickedColors.length <= 1) return;
+                            const next = pickedColors.filter((_, i) => i !== idx);
+                            setPickedColors(next);
+                            pushCurrentMaskUndo();
+                            onAutoChromaKey(next, chromaTolerance, 'current');
+                          }}
+                          className="h-4 w-4 rounded-full border border-white/40 transition hover:scale-110"
+                          style={{ backgroundColor: rgbToHex(c) }}
+                          title={
+                            pickedColors.length > 1
+                              ? `${rgbToHex(c)} (tap to remove)`
+                              : `${rgbToHex(c)} (tap stage to add)`
+                          }
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={8}
+                    max={85}
+                    value={chromaTolerance}
+                    onChange={(e) => setChromaTolerance(Number(e.target.value))}
+                    onPointerUp={() => {
+                      pushCurrentMaskUndo();
+                      onAutoChromaKey(pickedColors, chromaTolerance, 'current');
+                    }}
+                    aria-label="Chroma key tolerance"
+                    title={`Tolerance ${chromaTolerance}`}
+                    className="range-brick w-[64px] cursor-pointer min-[720px]:w-[78px]"
+                  />
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!!processingStatus}
+                      onClick={() => {
+                        pushCurrentMaskUndo();
+                        onAutoChromaKey(pickedColors, chromaTolerance, 'current');
+                      }}
+                      className="rounded-full bg-keycap px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-chalk hover:bg-keycap-hover disabled:opacity-40"
+                    >
+                      Frame
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!processingStatus}
+                      onClick={() => onAutoChromaKey(pickedColors, chromaTolerance, 'all')}
+                      className="rounded-full bg-brick px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-white hover:brightness-110 disabled:opacity-40"
+                    >
+                      All
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex w-full items-center justify-between gap-1.5 min-[720px]:w-auto">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-muted-ink">Sens</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={90}
+                      value={diffSensitivity}
+                      onChange={(e) => setDiffSensitivity(Number(e.target.value))}
+                      aria-label="Difference sensitivity"
+                      title={`Sensitivity ${diffSensitivity}%`}
+                      className="range-brick w-[82px] cursor-pointer min-[720px]:w-[92px]"
+                    />
+                    <span className="w-7 font-mono text-[11px] tabular-nums text-muted-ink">
+                      {diffSensitivity}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!!processingStatus}
+                      onClick={() => {
+                        pushCurrentMaskUndo();
+                        onAutoDiffCutout(diffSensitivity, 'current');
+                      }}
+                      className="rounded-full bg-keycap px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-chalk hover:bg-keycap-hover disabled:opacity-40"
+                    >
+                      Frame
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!processingStatus}
+                      onClick={() => onAutoDiffCutout(diffSensitivity, 'all')}
+                      className="rounded-full bg-brick px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-white hover:brightness-110 disabled:opacity-40"
+                    >
+                      All
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
 

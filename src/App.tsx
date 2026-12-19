@@ -32,6 +32,12 @@ import {
 } from './engine/imageIngest';
 import { computeCanvasSize } from './engine/compositor';
 import { brewMedianCleanPlate, renderFrameAsCleanPlate } from './engine/cleanPlate';
+import {
+  generateChromaKeyMaskBlob,
+  generateDifferenceMaskBlob,
+  renderCleanPlateRgba,
+  type RgbColor,
+} from './engine/autoMask';
 import { analyzeStabilization } from './engine/stabilize';
 import { analyzeDeflicker } from './engine/deflicker';
 import { EditorView } from './components/EditorView';
@@ -385,6 +391,133 @@ export function App() {
     [handleUpdateProject],
   );
 
+  const handleAutoChromaKey = useCallback(
+    async (targetColors: RgbColor[], tolerance: number, scope: 'current' | 'all') => {
+      if (!activeProject || frames.length === 0 || targetColors.length === 0) return;
+      const size = computeCanvasSize(frames, activeProject.aspectRatio, 1080);
+      const fit = activeProject.aspectRatio === 'auto' ? 'contain' : 'cover';
+      const deflickerStrength = activeProject.deflickerStrength ?? 1;
+      const invert = Boolean(activeProject.maskInvert);
+
+      try {
+        if (scope === 'current') {
+          const frame = frames[activeIndex];
+          if (!frame) return;
+          const maskBlob = await generateChromaKeyMaskBlob(frame, size.width, size.height, {
+            targetColors,
+            tolerance,
+            invert,
+            fit,
+            deflickerStrength,
+          });
+          handleUpdateFrameMask(frame.id, maskBlob);
+          return;
+        }
+
+        setProcessingStatus(`Chroma keying 1/${frames.length}…`);
+        const updates: Array<{ id: string; maskBlob: Blob | undefined }> = [];
+        for (let i = 0; i < frames.length; i++) {
+          setProcessingStatus(`Chroma keying ${i + 1}/${frames.length}…`);
+          const maskBlob = await generateChromaKeyMaskBlob(frames[i], size.width, size.height, {
+            targetColors,
+            tolerance,
+            invert,
+            fit,
+            deflickerStrength,
+          });
+          updates.push({ id: frames[i].id, maskBlob });
+          if (i % 2 === 1) await new Promise((r) => setTimeout(r, 0));
+        }
+        const map = new Map(updates.map((u) => [u.id, u.maskBlob]));
+        setFrames((prev) => prev.map((f) => ({ ...f, maskBlob: map.get(f.id) ?? f.maskBlob })));
+        await bulkUpdateMasks(updates);
+        setProcessingStatus(`Chroma key applied to ${frames.length} frames`);
+        window.setTimeout(() => setProcessingStatus(null), 2200);
+      } catch (err) {
+        setProcessingStatus(
+          err instanceof Error ? `Chroma key failed: ${err.message}` : 'Chroma key failed',
+        );
+        window.setTimeout(() => setProcessingStatus(null), 2800);
+      }
+    },
+    [activeIndex, activeProject, frames, handleUpdateFrameMask],
+  );
+
+  const handleAutoDiffCutout = useCallback(
+    async (sensitivity: number, scope: 'current' | 'all') => {
+      if (!activeProject || frames.length === 0) return;
+      const size = computeCanvasSize(frames, activeProject.aspectRatio, 1080);
+      const fit = activeProject.aspectRatio === 'auto' ? 'contain' : 'cover';
+      const deflickerStrength = activeProject.deflickerStrength ?? 1;
+      const invert = Boolean(activeProject.maskInvert);
+
+      try {
+        let plateBlob = activeProject.cleanPlateBlob;
+        if (!plateBlob) {
+          if (frames.length < 2) {
+            setProcessingStatus('Set a clean plate first');
+            window.setTimeout(() => setProcessingStatus(null), 2200);
+            return;
+          }
+          setProcessingStatus('Brewing clean plate first…');
+          plateBlob = await brewMedianCleanPlate(frames, size.width, size.height, {
+            maxSamples: 21,
+            fit,
+            deflickerStrength,
+            onProgress: (done, total) =>
+              setProcessingStatus(`Brewing clean plate (${done}/${total})…`),
+          });
+          await handleUpdateProject({ cleanPlateBlob: plateBlob, maskFillMode: 'chroma-green' });
+        } else if (activeProject.maskFillMode === 'clean-plate') {
+          await handleUpdateProject({ maskFillMode: 'chroma-green' });
+        }
+
+        const plateRgba = await renderCleanPlateRgba(plateBlob, size.width, size.height, fit);
+
+        if (scope === 'current') {
+          const frame = frames[activeIndex];
+          if (!frame) return;
+          setProcessingStatus('Cutting out frame…');
+          const maskBlob = await generateDifferenceMaskBlob(frame, size.width, size.height, {
+            plateRgba,
+            sensitivity,
+            invert,
+            fit,
+            deflickerStrength,
+          });
+          handleUpdateFrameMask(frame.id, maskBlob);
+          setProcessingStatus(null);
+          return;
+        }
+
+        const updates: Array<{ id: string; maskBlob: Blob | undefined }> = [];
+        for (let i = 0; i < frames.length; i++) {
+          setProcessingStatus(`Cutting out ${i + 1}/${frames.length}…`);
+          const maskBlob = await generateDifferenceMaskBlob(frames[i], size.width, size.height, {
+            plateRgba,
+            sensitivity,
+            invert,
+            fit,
+            deflickerStrength,
+          });
+          updates.push({ id: frames[i].id, maskBlob });
+          if (i % 2 === 1) await new Promise((r) => setTimeout(r, 0));
+        }
+        const map = new Map(updates.map((u) => [u.id, u.maskBlob]));
+        setFrames((prev) => prev.map((f) => ({ ...f, maskBlob: map.get(f.id) ?? f.maskBlob })));
+        await bulkUpdateMasks(updates);
+        setProcessingStatus(`Cutout applied to ${frames.length} frames`);
+        window.setTimeout(() => setProcessingStatus(null), 2200);
+      } catch (err) {
+        setProcessingStatus(
+          err instanceof Error ? `Diff cutout failed: ${err.message}` : 'Diff cutout failed',
+        );
+        window.setTimeout(() => setProcessingStatus(null), 2800);
+      }
+    },
+    [activeIndex, activeProject, frames, handleUpdateFrameMask, handleUpdateProject],
+  );
+
   const handleCreateProject = async (name: string) => {
     const created = await createProject(name);
     await refreshProjects();
@@ -513,6 +646,8 @@ export function App() {
             onCarryMaskForward={handleCarryMaskForward}
             onUseFrameAsCleanPlate={(frame) => void handleUseFrameAsCleanPlate(frame)}
             onAutoBrewCleanPlate={() => void handleAutoBrewCleanPlate()}
+            onAutoChromaKey={(colors, tol, scope) => void handleAutoChromaKey(colors, tol, scope)}
+            onAutoDiffCutout={(sens, scope) => void handleAutoDiffCutout(sens, scope)}
             onAutoStabilize={() => void handleAutoStabilize()}
             onResetStabilize={() => void handleResetStabilize()}
             onAutoDeflicker={() => void handleAutoDeflicker()}

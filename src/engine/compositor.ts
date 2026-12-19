@@ -171,11 +171,13 @@ export function applyMaskPatch(
   targetCtx: CanvasRenderingContext2D,
   canvasW: number,
   canvasH: number,
-  maskSource: CanvasImageSource,
+  maskSource: CanvasImageSource | null,
   maskFillMode: MaskFillMode,
   cleanPlateBitmap: CanvasImageSource | null | undefined,
   fit: 'contain' | 'cover' = 'cover',
+  maskInvert = false,
 ): void {
+  if (!maskSource && !maskInvert) return;
   if (maskFillMode === 'clean-plate' && !cleanPlateBitmap) {
     return;
   }
@@ -188,29 +190,43 @@ export function applyMaskPatch(
   if ('filter' in sctx) sctx.filter = 'none';
   sctx.globalCompositeOperation = 'source-over';
   sctx.clearRect(0, 0, canvasW, canvasH);
-  sctx.drawImage(maskSource, 0, 0, canvasW, canvasH);
 
-  sctx.globalCompositeOperation = 'source-in';
-  if (maskFillMode === 'clean-plate' && cleanPlateBitmap) {
-    const dims = getSourceDimensions(cleanPlateBitmap);
-    if (dims) {
-      drawTransformedSource(
-        sctx,
-        cleanPlateBitmap,
-        dims.width,
-        dims.height,
-        canvasW,
-        canvasH,
-        DEFAULT_TRANSFORM,
-        fit,
-        1,
-      );
+  const drawFill = () => {
+    if (maskFillMode === 'clean-plate' && cleanPlateBitmap) {
+      const dims = getSourceDimensions(cleanPlateBitmap);
+      if (dims) {
+        drawTransformedSource(
+          sctx,
+          cleanPlateBitmap,
+          dims.width,
+          dims.height,
+          canvasW,
+          canvasH,
+          DEFAULT_TRANSFORM,
+          fit,
+          1,
+        );
+      } else {
+        sctx.drawImage(cleanPlateBitmap, 0, 0, canvasW, canvasH);
+      }
     } else {
-      sctx.drawImage(cleanPlateBitmap, 0, 0, canvasW, canvasH);
+      sctx.fillStyle = CHROMA_GREEN_HEX;
+      sctx.fillRect(0, 0, canvasW, canvasH);
     }
-  } else {
-    sctx.fillStyle = CHROMA_GREEN_HEX;
-    sctx.fillRect(0, 0, canvasW, canvasH);
+  };
+
+  if (maskInvert) {
+    // Keep mode: fill entire background, then punch out the kept mask area
+    drawFill();
+    if (maskSource) {
+      sctx.globalCompositeOperation = 'destination-out';
+      sctx.drawImage(maskSource, 0, 0, canvasW, canvasH);
+    }
+  } else if (maskSource) {
+    // Remove mode: draw mask, then keep fill only inside the mask
+    sctx.drawImage(maskSource, 0, 0, canvasW, canvasH);
+    sctx.globalCompositeOperation = 'source-in';
+    drawFill();
   }
   sctx.restore();
 
@@ -230,6 +246,8 @@ export interface ComposeFrameOptions {
   getMask?: (frame: FrameRecord) => CanvasImageSource | null;
   /** How masked areas are filled ('chroma-green' | 'clean-plate') */
   maskFillMode?: MaskFillMode;
+  /** When true, mask marks areas to KEEP instead of areas to REMOVE */
+  maskInvert?: boolean;
   /** Optional decoded clean plate image when maskFillMode === 'clean-plate' */
   cleanPlateBitmap?: CanvasImageSource | null;
   onion: OnionConfig;
@@ -252,6 +270,7 @@ export function composeFrameToCanvas(
     getBitmap,
     getMask,
     maskFillMode = 'chroma-green',
+    maskInvert = false,
     cleanPlateBitmap = null,
     onion,
     forExport = false,
@@ -288,8 +307,17 @@ export function composeFrameToCanvas(
   }
 
   const currentMask = getMask?.(currentFrame) ?? null;
-  if (currentMask) {
-    applyMaskPatch(ctx, canvasW, canvasH, currentMask, maskFillMode, cleanPlateBitmap, fit);
+  if (currentMask || maskInvert) {
+    applyMaskPatch(
+      ctx,
+      canvasW,
+      canvasH,
+      currentMask,
+      maskFillMode,
+      cleanPlateBitmap,
+      fit,
+      maskInvert,
+    );
   }
 
   if (onion.enabled && onion.opacity > 0) {
