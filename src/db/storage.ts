@@ -44,6 +44,7 @@ export async function createProject(name = 'Untitled Lego Shoot'): Promise<Proje
     bakeOnion: false,
     smoothingMode: 'off',
     deflickerStrength: 1,
+    maskFillMode: 'chroma-green',
     createdAt: now,
     updatedAt: now,
   };
@@ -80,6 +81,7 @@ export async function addFrames(
     sourceName?: string;
     hold?: number;
     transform?: FrameTransform;
+    maskBlob?: Blob;
   }>,
   insertAfterIndex?: number,
 ): Promise<FrameRecord[]> {
@@ -96,6 +98,7 @@ export async function addFrames(
     height: item.height,
     hold: item.hold ?? 1,
     transform: item.transform ? { ...item.transform } : { ...DEFAULT_TRANSFORM },
+    maskBlob: item.maskBlob,
     createdAt: now + idx,
     sourceName: item.sourceName,
   }));
@@ -142,6 +145,16 @@ export async function bulkUpdateExposureGains(
   await db.transaction('rw', db.frames, async () => {
     for (const u of updates) {
       await db.frames.update(u.id, { exposureGain: u.exposureGain });
+    }
+  });
+}
+
+export async function bulkUpdateMasks(
+  updates: Array<{ id: string; maskBlob: Blob | undefined }>,
+): Promise<void> {
+  await db.transaction('rw', db.frames, async () => {
+    for (const u of updates) {
+      await db.frames.update(u.id, { maskBlob: u.maskBlob });
     }
   });
 }
@@ -204,6 +217,7 @@ export async function duplicateFrame(projectId: string, index: number): Promise<
         height: target.height,
         hold: target.hold,
         transform: { ...target.transform },
+        maskBlob: target.maskBlob,
         sourceName: target.sourceName ? `${target.sourceName} (copy)` : undefined,
       },
     ],

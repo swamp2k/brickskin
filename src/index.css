@@ -1,16 +1,17 @@
 @import "tailwindcss";
 
 @theme {
-  --color-mat: #121417;
-  --color-slate-abs: #1D2025;
-  --color-keycap: #2A2F37;
-  --color-keycap-hover: #353B45;
-  --color-hairline: #2B3038;
-  --color-chalk: #F4F3EE;
-  --color-muted-ink: #9BA3AE;
-  --color-brick: #E1362B;
+  --color-mat: #121316;
+  --color-slate-abs: #1B1D22;
+  --color-keycap: #262932;
+  --color-keycap-hover: #323642;
+  --color-hairline: #2D313B;
+  --color-chalk: #F2EFE9;
+  --color-muted-ink: #8D929E;
+  --color-brick: #E03C28;
   --color-stud: #F5C518;
   --color-reg: #2F80ED;
+  --color-chroma: #00FF00;
 
   --font-sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -83,6 +84,17 @@ input[type="range"]::-moz-range-thumb {
 }
 .range-reg::-moz-range-thumb {
   background: var(--color-reg);
+}
+
+.range-brick::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  background: var(--color-brick);
+}
+.range-brick::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  background: var(--color-brick);
 }
 
 .tabular-nums {

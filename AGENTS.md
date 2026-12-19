@@ -16,8 +16,9 @@
 ## Key Modules
 - `src/types.ts` — Core types (`ProjectRecord`, `FrameRecord`, `OnionConfig`, `FrameTransform`)
 - `src/db/storage.ts` — Dexie DB and CRUD helpers
-- `src/engine/imageIngest.ts` — Natural file sorting, 1080p resize + 240px thumbnail generation, live video capture
-- `src/engine/compositor.ts` — Unified canvas compositor (transforms + exposureGain deflicker + variable onion-skinning + timeline hold expansion)
+- `src/engine/imageIngest.ts` — Natural file sorting, 1080p resize + 240px thumbnail generation, short video clip frame extraction, live video capture
+- `src/engine/compositor.ts` — Unified canvas compositor (transforms + exposureGain deflicker + per-frame rig mask with Chroma Green / Clean Plate + variable onion-skinning + timeline hold expansion)
+- `src/engine/cleanPlate.ts` — Single-frame clean plate renderer and per-pixel temporal median Auto-brew clean plate generator
 - `src/engine/stabilize.ts` — 2D radix-2 FFT phase correlation for Auto-Stabilize (tripod jitter removal)
 - `src/engine/deflicker.ts` — Trimmed-mean histogram luma & rolling window Auto-Deflicker
 - `src/engine/opticalFlow.ts` + `opticalFlow.worker.ts` + `flowWarp.ts` — Bidirectional midpoint optical flow (Web Worker) + WebGL2 GPU midpoint warper (CPU fallback)

@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Camera,
-  Download,
-  ImagePlus,
-  Layers,
-  Menu,
-} from 'lucide-react';
+import { ImagePlus } from 'lucide-react';
 import {
   DEFAULT_TRANSFORM,
   type AppMode,
@@ -17,6 +11,7 @@ import {
 import {
   addFrames,
   bulkUpdateExposureGains,
+  bulkUpdateMasks,
   bulkUpdateTransforms,
   createProject,
   deleteFrame,
@@ -30,9 +25,13 @@ import {
 } from './db/storage';
 import {
   ingestImageFile,
+  ingestVideoFile,
+  isVideoFile,
   sortFilesNaturally,
   type IngestedFrame,
 } from './engine/imageIngest';
+import { computeCanvasSize } from './engine/compositor';
+import { brewMedianCleanPlate, renderFrameAsCleanPlate } from './engine/cleanPlate';
 import { analyzeStabilization } from './engine/stabilize';
 import { analyzeDeflicker } from './engine/deflicker';
 import { EditorView } from './components/EditorView';
@@ -120,20 +119,36 @@ export function App() {
   const handleImportFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0 || !activeProjectId) return;
     const files = sortFilesNaturally(
-      Array.from(fileList).filter((f) => f.type.startsWith('image/') || !f.type),
+      Array.from(fileList).filter(
+        (f) => f.type.startsWith('image/') || isVideoFile(f) || !f.type,
+      ),
     );
     if (files.length === 0) return;
 
     setIsImporting(true);
     const ingested: IngestedFrame[] = [];
+    const targetFps = activeProject?.fps ?? 12;
     try {
       for (let i = 0; i < files.length; i++) {
-        setImportProgress(`Importing photo ${i + 1} of ${files.length}…`);
+        const file = files[i];
         try {
-          const item = await ingestImageFile(files[i], 1920, files[i].name);
-          ingested.push(item);
+          if (isVideoFile(file)) {
+            setImportProgress(`Reading video ${file.name}…`);
+            const extracted = await ingestVideoFile(file, {
+              fps: targetFps,
+              maxDimension: 1920,
+              maxFrames: 300,
+              onProgress: (done, total) =>
+                setImportProgress(`Extracting frame ${done} of ${total}…`),
+            });
+            ingested.push(...extracted);
+          } else {
+            setImportProgress(`Importing photo ${i + 1} of ${files.length}…`);
+            const item = await ingestImageFile(file, 1920, file.name);
+            ingested.push(item);
+          }
         } catch (err) {
-          console.warn(`Skipped ${files[i].name}:`, err);
+          console.warn(`Skipped ${file.name}:`, err);
         }
       }
       if (ingested.length > 0) {
@@ -228,6 +243,32 @@ export function App() {
     void updateFrame(frameId, { hold });
   }, []);
 
+  const handleUpdateFrameMask = useCallback(
+    (frameId: string, maskBlob: Blob | undefined) => {
+      setFrames((prev) =>
+        prev.map((f) => (f.id === frameId ? { ...f, maskBlob } : f)),
+      );
+      void updateFrame(frameId, { maskBlob });
+    },
+    [],
+  );
+
+  const handleCarryMaskForward = useCallback(
+    (fromIndex: number, maskBlob: Blob | undefined, count?: number) => {
+      const slice =
+        count !== undefined
+          ? frames.slice(fromIndex + 1, fromIndex + 1 + count)
+          : frames.slice(fromIndex + 1);
+      if (slice.length === 0) return;
+      const targetIds = new Set(slice.map((f) => f.id));
+      setFrames((prev) =>
+        prev.map((f) => (targetIds.has(f.id) ? { ...f, maskBlob } : f)),
+      );
+      void bulkUpdateMasks(slice.map((f) => ({ id: f.id, maskBlob })));
+    },
+    [frames],
+  );
+
   const handleAutoStabilize = useCallback(async () => {
     if (frames.length < 2) return;
     setProcessingStatus('Analyzing tripod jitter…');
@@ -288,6 +329,62 @@ export function App() {
     await bulkUpdateExposureGains(updates);
   }, [frames]);
 
+  const handleUseFrameAsCleanPlate = useCallback(
+    async (frame: FrameRecord) => {
+      if (!activeProject) return;
+      setProcessingStatus('Saving clean plate…');
+      try {
+        const size = computeCanvasSize(frames, activeProject.aspectRatio, 1080);
+        const blob = await renderFrameAsCleanPlate(
+          frame,
+          size.width,
+          size.height,
+          activeProject.aspectRatio === 'auto' ? 'contain' : 'cover',
+          activeProject.deflickerStrength ?? 1,
+        );
+        await handleUpdateProject({ cleanPlateBlob: blob, maskFillMode: 'clean-plate' });
+        setProcessingStatus('Clean plate set');
+        window.setTimeout(() => setProcessingStatus(null), 2000);
+      } catch (err) {
+        setProcessingStatus(
+          err instanceof Error ? `Clean plate failed: ${err.message}` : 'Clean plate failed',
+        );
+        window.setTimeout(() => setProcessingStatus(null), 2800);
+      }
+    },
+    [activeProject, frames, handleUpdateProject],
+  );
+
+  const handleAutoBrewCleanPlate = useCallback(async () => {
+    if (!activeProject || frames.length < 2) return;
+    setProcessingStatus('Brewing median clean plate…');
+    try {
+      const size = computeCanvasSize(frames, activeProject.aspectRatio, 1080);
+      const blob = await brewMedianCleanPlate(frames, size.width, size.height, {
+        maxSamples: 21,
+        fit: activeProject.aspectRatio === 'auto' ? 'contain' : 'cover',
+        deflickerStrength: activeProject.deflickerStrength ?? 1,
+        onProgress: (done, total) =>
+          setProcessingStatus(`Brewing clean plate (${done}/${total})…`),
+      });
+      await handleUpdateProject({ cleanPlateBlob: blob, maskFillMode: 'clean-plate' });
+      setProcessingStatus('Clean plate brewed');
+      window.setTimeout(() => setProcessingStatus(null), 2200);
+    } catch (err) {
+      setProcessingStatus(
+        err instanceof Error ? `Auto-brew failed: ${err.message}` : 'Auto-brew failed',
+      );
+      window.setTimeout(() => setProcessingStatus(null), 2800);
+    }
+  }, [activeProject, frames, handleUpdateProject]);
+
+  const handleCapturedCleanPlate = useCallback(
+    async (shot: IngestedFrame) => {
+      await handleUpdateProject({ cleanPlateBlob: shot.blob, maskFillMode: 'clean-plate' });
+    },
+    [handleUpdateProject],
+  );
+
   const handleCreateProject = async (name: string) => {
     const created = await createProject(name);
     await refreshProjects();
@@ -318,83 +415,81 @@ export function App() {
 
   return (
     <div className="flex h-full w-full flex-col bg-mat text-chalk">
-      {/* Hidden batch photo input */}
+      {/* Hidden batch photo + short video input */}
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm"
         multiple
         className="hidden"
         onChange={(e) => void handleImportFiles(e.target.files)}
       />
 
-      {/* Slim Single Top Bar */}
-      <header className="safe-top flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-slate-abs/95 px-2.5">
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="flex min-w-0 max-w-[32%] items-center gap-1.5 rounded-lg px-2 py-1.5 text-chalk/90 transition hover:bg-keycap active:scale-95"
-          aria-label="Open projects"
-          title={activeProject?.name ?? 'Projects'}
-        >
-          <Menu className="h-4 w-4 shrink-0 text-muted-ink" />
-          <span className="hidden truncate text-xs font-medium sm:inline">
-            {activeProject?.name ?? 'BrickSkin'}
-          </span>
-        </button>
+      {/* Ultra-minimal single-line top bar (Option B) — never wraps on narrow phones */}
+      <header className="safe-top flex h-[46px] shrink-0 items-center justify-between gap-2 bg-mat px-3.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="flex min-w-0 items-center gap-2 rounded-md py-1 text-left transition hover:opacity-90 active:scale-[0.98]"
+            aria-label="Open projects"
+            title={activeProject?.name ?? 'Projects'}
+          >
+            <span className="h-[9px] w-[9px] shrink-0 rounded-[3px] bg-brick" />
+            <span className="truncate text-sm font-semibold text-chalk">
+              {activeProject?.name ?? 'BrickSkin'}
+            </span>
+          </button>
+          {activeProject && frames.length > 0 && (
+            <span className="shrink-0 font-mono text-xs tabular-nums whitespace-nowrap text-muted-ink">
+              {String(Math.min(frames.length, activeIndex + 1)).padStart(2, '0')}/
+              {String(frames.length).padStart(2, '0')} · {activeProject.fps}fps
+            </span>
+          )}
+        </div>
 
-        {/* Centered Mode Switcher Pill */}
-        <nav
-          aria-label="Workspace mode"
-          className="flex items-center rounded-xl bg-mat p-0.5 ring-1 ring-hairline"
-        >
-          {(
-            [
-              { id: 'editor', label: 'Studio', Icon: Layers },
-              { id: 'capture', label: 'Camera', Icon: Camera },
-              { id: 'export', label: 'Export', Icon: Download },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = mode === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setMode(id)}
-                className={`flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? 'bg-keycap text-chalk shadow-xs'
-                    : 'text-muted-ink hover:text-chalk'
-                }`}
-              >
-                <Icon
-                  className={`h-3.5 w-3.5 ${
-                    active && id === 'capture'
-                      ? 'text-brick'
-                      : active && id === 'editor'
-                        ? 'text-stud'
-                        : active
-                          ? 'text-reg'
-                          : ''
-                  }`}
-                />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <button
-          type="button"
-          disabled={isImporting}
-          onClick={() => fileInputRef.current?.click()}
-          className="flex items-center gap-1.5 rounded-lg bg-keycap px-2.5 py-1.5 text-xs font-medium text-chalk transition hover:bg-keycap-hover active:scale-95 disabled:opacity-40"
-          aria-label="Import photos"
-          title="Import photos"
-        >
-          <ImagePlus className="h-4 w-4 text-stud" />
-          <span className="hidden sm:inline">Import</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {mode === 'editor' && (
+            <button
+              type="button"
+              disabled={isImporting}
+              onClick={() => fileInputRef.current?.click()}
+              className="flex h-[30px] items-center gap-1 rounded-full border border-hairline bg-slate-abs px-2.5 text-xs font-medium text-chalk transition hover:bg-keycap active:scale-95 disabled:opacity-40"
+              aria-label="Import photos or video"
+              title="Import photos or video"
+            >
+              <ImagePlus className="h-3.5 w-3.5 text-muted-ink" />
+              <span className="hidden sm:inline">Import</span>
+            </button>
+          )}
+          {mode !== 'editor' && (
+            <button
+              type="button"
+              onClick={() => setMode('editor')}
+              className="h-[30px] rounded-full border border-hairline bg-slate-abs px-3 text-xs font-medium whitespace-nowrap text-chalk transition hover:bg-keycap active:scale-95"
+            >
+              Studio
+            </button>
+          )}
+          {mode !== 'capture' && (
+            <button
+              type="button"
+              onClick={() => setMode('capture')}
+              className="h-[30px] rounded-full border border-hairline bg-slate-abs px-3 text-xs font-medium whitespace-nowrap text-chalk transition hover:bg-keycap active:scale-95"
+            >
+              Capture
+            </button>
+          )}
+          {mode !== 'export' && (
+            <button
+              type="button"
+              onClick={() => setMode('export')}
+              className="h-[30px] rounded-full bg-brick px-3 text-xs font-semibold whitespace-nowrap text-white transition hover:brightness-110 active:scale-95"
+            >
+              Export
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Active Mode Content */}
@@ -414,6 +509,10 @@ export function App() {
             onUpdateProject={(patch) => void handleUpdateProject(patch)}
             onUpdateFrameTransform={handleUpdateFrameTransform}
             onApplyTransformToFollowing={handleApplyTransformToFollowing}
+            onUpdateFrameMask={handleUpdateFrameMask}
+            onCarryMaskForward={handleCarryMaskForward}
+            onUseFrameAsCleanPlate={(frame) => void handleUseFrameAsCleanPlate(frame)}
+            onAutoBrewCleanPlate={() => void handleAutoBrewCleanPlate()}
             onAutoStabilize={() => void handleAutoStabilize()}
             onResetStabilize={() => void handleResetStabilize()}
             onAutoDeflicker={() => void handleAutoDeflicker()}
@@ -429,8 +528,10 @@ export function App() {
           <CaptureView
             frames={frames}
             onion={activeProject.onion}
+            hasCleanPlate={Boolean(activeProject.cleanPlateBlob)}
             onUpdateOnion={handleUpdateOnion}
             onCaptured={handleCapturedFrame}
+            onCapturedCleanPlate={handleCapturedCleanPlate}
             onUndoLast={handleUndoLastCapture}
           />
         )}

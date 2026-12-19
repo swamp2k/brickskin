@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
+  Check,
   Grid3X3,
+  Image as ImageIcon,
   Layers,
   RefreshCw,
   Undo2,
@@ -14,16 +16,20 @@ import { computeGhostOpacity } from '../engine/compositor';
 interface CaptureViewProps {
   frames: FrameRecord[];
   onion: OnionConfig;
+  hasCleanPlate?: boolean;
   onUpdateOnion: (patch: Partial<OnionConfig>) => void;
   onCaptured: (frame: IngestedFrame) => Promise<void>;
+  onCapturedCleanPlate?: (frame: IngestedFrame) => Promise<void>;
   onUndoLast: () => Promise<void>;
 }
 
 export function CaptureView({
   frames,
   onion,
+  hasCleanPlate = false,
   onUpdateOnion,
   onCaptured,
+  onCapturedCleanPlate,
   onUndoLast,
 }: CaptureViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -36,6 +42,7 @@ export function CaptureView({
   const [error, setError] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [flash, setFlash] = useState(false);
+  const [plateSaved, setPlateSaved] = useState(false);
 
   // Start / restart camera stream
   useEffect(() => {
@@ -165,6 +172,23 @@ export function CaptureView({
       setCapturing(false);
     }
   }, [cameraReady, capturing, onCaptured]);
+
+  const handleCapturePlate = useCallback(async () => {
+    if (!videoRef.current || !cameraReady || capturing || !onCapturedCleanPlate) return;
+    setCapturing(true);
+    setFlash(true);
+    window.setTimeout(() => setFlash(false), 140);
+    try {
+      const shot = await captureVideoFrame(videoRef.current, 1920);
+      await onCapturedCleanPlate(shot);
+      setPlateSaved(true);
+      window.setTimeout(() => setPlateSaved(false), 1800);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to capture clean plate');
+    } finally {
+      setCapturing(false);
+    }
+  }, [cameraReady, capturing, onCapturedCleanPlate]);
 
   // Space / Enter keyboard trigger (great for Bluetooth camera remotes)
   useEffect(() => {
@@ -315,9 +339,30 @@ export function CaptureView({
             <Camera className="h-7 w-7" />
           </button>
 
-          <div className="w-20 text-right text-[11px] text-muted-ink">
-            Space / remote
-          </div>
+          {onCapturedCleanPlate ? (
+            <button
+              type="button"
+              disabled={!cameraReady || capturing}
+              onClick={() => void handleCapturePlate()}
+              className={`flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium transition active:scale-95 disabled:opacity-30 ${
+                plateSaved
+                  ? 'bg-stud text-mat'
+                  : 'bg-keycap text-chalk hover:bg-keycap-hover'
+              }`}
+              title="Capture empty set as clean plate"
+            >
+              {plateSaved ? (
+                <Check className="h-4 w-4" />
+              ) : (
+                <ImageIcon className={`h-4 w-4 ${hasCleanPlate ? 'text-stud' : 'text-muted-ink'}`} />
+              )}
+              <span>{plateSaved ? 'Saved' : 'Plate'}</span>
+            </button>
+          ) : (
+            <div className="w-20 text-right text-[11px] text-muted-ink">
+              Space / remote
+            </div>
+          )}
         </div>
       </div>
     </div>

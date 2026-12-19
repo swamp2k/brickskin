@@ -2,6 +2,7 @@ import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import type {
   AspectRatioOption,
   FrameRecord,
+  MaskFillMode,
   OnionConfig,
   SmoothingMode,
 } from '../types';
@@ -22,6 +23,8 @@ export interface ExportOptions {
   bakeOnion: boolean;
   smoothingMode?: SmoothingMode;
   deflickerStrength?: number;
+  maskFillMode?: MaskFillMode;
+  cleanPlateBlob?: Blob;
   onProgress?: (completed: number, total: number, status: string) => void;
   signal?: AbortSignal;
 }
@@ -92,16 +95,22 @@ async function renderSlotToCanvas(
   effectiveOnion: OnionConfig,
   aspectRatio: AspectRatioOption,
   deflickerStrength: number,
+  maskFillMode: MaskFillMode,
+  cleanPlateBitmap: ImageBitmap | null,
 ): Promise<void> {
   const prevNeeded = effectiveOnion.enabled ? Math.min(5, effectiveOnion.prevCount) : 0;
   const startIdx = Math.max(0, frameIndex - prevNeeded);
   for (let idx = startIdx; idx <= frameIndex; idx++) {
     await cache.load(frames[idx]);
   }
+  await cache.loadMask(frames[frameIndex]);
   composeFrameToCanvas(ctx, width, height, {
     frames,
     activeIndex: frameIndex,
     getBitmap: (f) => cache.getSync(f.id),
+    getMask: (f) => cache.getMaskSync(f.id, f.maskBlob),
+    maskFillMode,
+    cleanPlateBitmap,
     onion: effectiveOnion,
     forExport: true,
     fit: aspectRatio === 'auto' ? 'contain' : 'cover',
@@ -122,6 +131,8 @@ async function exportWithWebCodecs(
     bakeOnion,
     smoothingMode = 'off',
     deflickerStrength = 1,
+    maskFillMode = 'chroma-green',
+    cleanPlateBlob,
     onProgress,
     signal,
   } = options;
@@ -157,6 +168,7 @@ async function exportWithWebCodecs(
   const outBuf = makeCanvas(width, height);
   const cache = new FrameBitmapCache(12);
   const interpolator = smoothingMode === 'flow-2x' ? new FlowInterpolator() : null;
+  const cleanPlateBitmap = cleanPlateBlob ? await createImageBitmap(cleanPlateBlob) : null;
 
   const effectiveOnion: OnionConfig = bakeOnion
     ? { ...onion, enabled: true, nextCount: 0 }
@@ -204,6 +216,8 @@ async function exportWithWebCodecs(
         effectiveOnion,
         options.aspectRatio,
         deflickerStrength,
+        maskFillMode,
+        cleanPlateBitmap,
       );
 
       await emitCanvas(bufA.canvas, `Encoding frame ${emitted + 1} / ${totalOut}`);
@@ -224,6 +238,8 @@ async function exportWithWebCodecs(
             effectiveOnion,
             options.aspectRatio,
             deflickerStrength,
+            maskFillMode,
+            cleanPlateBitmap,
           );
           if (interpolator) {
             await interpolator.synthesizeMidpoint(bufA.canvas, bufB.canvas, outBuf.ctx, 0.5);
@@ -259,6 +275,7 @@ async function exportWithWebCodecs(
       encoderUsed: 'webcodecs-mp4',
     };
   } finally {
+    cleanPlateBitmap?.close();
     interpolator?.dispose();
     cache.clear();
     if (encoder.state !== 'closed') {
@@ -279,6 +296,8 @@ async function exportWithMediaRecorder(
     bakeOnion,
     smoothingMode = 'off',
     deflickerStrength = 1,
+    maskFillMode = 'chroma-green',
+    cleanPlateBlob,
     onProgress,
     signal,
   } = options;
@@ -319,6 +338,7 @@ async function exportWithMediaRecorder(
 
   const cache = new FrameBitmapCache(12);
   const interpolator = smoothingMode === 'flow-2x' ? new FlowInterpolator() : null;
+  const cleanPlateBitmap = cleanPlateBlob ? await createImageBitmap(cleanPlateBlob) : null;
   const effectiveOnion: OnionConfig = bakeOnion
     ? { ...onion, enabled: true, nextCount: 0 }
     : { ...onion, enabled: false };
@@ -344,6 +364,8 @@ async function exportWithMediaRecorder(
         effectiveOnion,
         options.aspectRatio,
         deflickerStrength,
+        maskFillMode,
+        cleanPlateBitmap,
       );
       outBuf.ctx.drawImage(bufA.canvas, 0, 0);
       emitted++;
@@ -365,6 +387,8 @@ async function exportWithMediaRecorder(
             effectiveOnion,
             options.aspectRatio,
             deflickerStrength,
+            maskFillMode,
+            cleanPlateBitmap,
           );
           if (interpolator) {
             await interpolator.synthesizeMidpoint(bufA.canvas, bufB.canvas, outBuf.ctx, 0.5);
@@ -396,6 +420,7 @@ async function exportWithMediaRecorder(
       encoderUsed: 'mediarecorder-fallback',
     };
   } finally {
+    cleanPlateBitmap?.close();
     interpolator?.dispose();
     cache.clear();
     stream.getTracks().forEach((t) => t.stop());

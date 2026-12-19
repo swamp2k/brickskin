@@ -1,8 +1,10 @@
-import type {
-  AspectRatioOption,
-  FrameRecord,
-  FrameTransform,
-  OnionConfig,
+import {
+  DEFAULT_TRANSFORM,
+  type AspectRatioOption,
+  type FrameRecord,
+  type FrameTransform,
+  type MaskFillMode,
+  type OnionConfig,
 } from '../types';
 
 export interface TimelineSlot {
@@ -134,10 +136,102 @@ export function drawTransformedSource(
   ctx.restore();
 }
 
+export const CHROMA_GREEN_HEX = '#00FF00';
+
+let maskScratchCanvas: HTMLCanvasElement | null = null;
+
+function getMaskScratchContext(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+  if (!maskScratchCanvas) {
+    maskScratchCanvas = document.createElement('canvas');
+  }
+  if (maskScratchCanvas.width !== width || maskScratchCanvas.height !== height) {
+    maskScratchCanvas.width = width;
+    maskScratchCanvas.height = height;
+  }
+  const ctx = maskScratchCanvas.getContext('2d');
+  if (!ctx) return null;
+  return { canvas: maskScratchCanvas, ctx };
+}
+
+function getSourceDimensions(source: CanvasImageSource): { width: number; height: number } | null {
+  if ('naturalWidth' in source && typeof source.naturalWidth === 'number' && source.naturalWidth > 0) {
+    return { width: source.naturalWidth, height: source.naturalHeight };
+  }
+  if ('width' in source && typeof source.width === 'number' && source.width > 0 && 'height' in source && typeof source.height === 'number' && source.height > 0) {
+    return { width: source.width, height: source.height };
+  }
+  return null;
+}
+
+export function applyMaskPatch(
+  targetCtx: CanvasRenderingContext2D,
+  canvasW: number,
+  canvasH: number,
+  maskSource: CanvasImageSource,
+  maskFillMode: MaskFillMode,
+  cleanPlateBitmap: CanvasImageSource | null | undefined,
+  fit: 'contain' | 'cover' = 'cover',
+): void {
+  if (maskFillMode === 'clean-plate' && !cleanPlateBitmap) {
+    return;
+  }
+  const scratch = getMaskScratchContext(canvasW, canvasH);
+  if (!scratch) return;
+
+  const { canvas: scratchCanvas, ctx: sctx } = scratch;
+  sctx.save();
+  sctx.globalAlpha = 1;
+  if ('filter' in sctx) sctx.filter = 'none';
+  sctx.globalCompositeOperation = 'source-over';
+  sctx.clearRect(0, 0, canvasW, canvasH);
+  sctx.drawImage(maskSource, 0, 0, canvasW, canvasH);
+
+  sctx.globalCompositeOperation = 'source-in';
+  if (maskFillMode === 'clean-plate' && cleanPlateBitmap) {
+    const dims = getSourceDimensions(cleanPlateBitmap);
+    if (dims) {
+      drawTransformedSource(
+        sctx,
+        cleanPlateBitmap,
+        dims.width,
+        dims.height,
+        canvasW,
+        canvasH,
+        DEFAULT_TRANSFORM,
+        fit,
+        1,
+      );
+    } else {
+      sctx.drawImage(cleanPlateBitmap, 0, 0, canvasW, canvasH);
+    }
+  } else {
+    sctx.fillStyle = CHROMA_GREEN_HEX;
+    sctx.fillRect(0, 0, canvasW, canvasH);
+  }
+  sctx.restore();
+
+  targetCtx.save();
+  targetCtx.globalAlpha = 1;
+  targetCtx.globalCompositeOperation = 'source-over';
+  if ('filter' in targetCtx) targetCtx.filter = 'none';
+  targetCtx.drawImage(scratchCanvas, 0, 0);
+  targetCtx.restore();
+}
+
 export interface ComposeFrameOptions {
   frames: FrameRecord[];
   activeIndex: number;
   getBitmap: (frame: FrameRecord) => ImageBitmap | HTMLImageElement | null;
+  /** Optional alpha mask provider (live canvas during brush stroke or cached ImageBitmap) */
+  getMask?: (frame: FrameRecord) => CanvasImageSource | null;
+  /** How masked areas are filled ('chroma-green' | 'clean-plate') */
+  maskFillMode?: MaskFillMode;
+  /** Optional decoded clean plate image when maskFillMode === 'clean-plate' */
+  cleanPlateBitmap?: CanvasImageSource | null;
   onion: OnionConfig;
   /** True when rendering for exported video (ignores nextCount) */
   forExport?: boolean;
@@ -156,6 +250,9 @@ export function composeFrameToCanvas(
     frames,
     activeIndex,
     getBitmap,
+    getMask,
+    maskFillMode = 'chroma-green',
+    cleanPlateBitmap = null,
     onion,
     forExport = false,
     fit = 'cover',
@@ -188,6 +285,11 @@ export function composeFrameToCanvas(
       fit,
       computeEffectiveGain(currentFrame.exposureGain, deflickerStrength),
     );
+  }
+
+  const currentMask = getMask?.(currentFrame) ?? null;
+  if (currentMask) {
+    applyMaskPatch(ctx, canvasW, canvasH, currentMask, maskFillMode, cleanPlateBitmap, fit);
   }
 
   if (onion.enabled && onion.opacity > 0) {

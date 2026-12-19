@@ -29,6 +29,8 @@ export type AspectRatioOption = 'auto' | '16:9' | '9:16' | '4:3' | '1:1';
 
 export type SmoothingMode = 'off' | 'blend-2x' | 'flow-2x';
 
+export type MaskFillMode = 'clean-plate' | 'chroma-green';
+
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -40,6 +42,10 @@ export interface ProjectRecord {
   smoothingMode?: SmoothingMode;
   /** Strength of per-frame exposureGain deflicker (0..1, default 1) */
   deflickerStrength?: number;
+  /** Optional empty-set background plate for rig removal */
+  cleanPlateBlob?: Blob;
+  /** How painted rig masks are filled in preview and export */
+  maskFillMode?: MaskFillMode;
   createdAt: number;
   updatedAt: number;
 }
@@ -57,6 +63,8 @@ export interface FrameRecord {
   transform: FrameTransform;
   /** Multiplicative brightness correction computed by Auto-Deflicker (default 1.0) */
   exposureGain?: number;
+  /** Transparent PNG alpha mask at working canvas resolution for rig removal */
+  maskBlob?: Blob;
   createdAt: number;
   sourceName?: string;
 }

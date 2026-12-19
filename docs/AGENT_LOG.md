@@ -43,3 +43,30 @@
   - Applied the functional stop-motion palette (`#121417` cutting mat, `#1D2025` ABS slate, `#2A2F37` keycap, `#E1362B` brick red for transport/shutter, `#F5C518` stud yellow for onion/selection, `#2F80ED` reg blue for align/smooth) and `Space Grotesk` + `JetBrains Mono` typography across `index.html`, `src/index.css`, `App.tsx`, `EditorView.tsx`, `Filmstrip.tsx`, `CaptureView.tsx`, `ExportView.tsx`, and `ProjectDrawer.tsx`.
 - **Next steps**:
   - Preview on a physical phone in portrait and verify thumb ergonomics and touch-drag alignment.
+
+## 2026-12-19 — Floating Studio Pill UI & Per-Frame Rig Masking (Chroma Green)
+- **Agent**: Antigravity
+- **Summary of changes**:
+  - Extended `ProjectRecord` (`cleanPlateBlob`, `maskFillMode`) and `FrameRecord` (`maskBlob`) in `src/types.ts` and persisted them in `src/db/storage.ts` (including `bulkUpdateMasks` and copying `maskBlob` on frame duplicate).
+  - Updated `src/engine/compositor.ts` (`applyMaskPatch` + `composeFrameToCanvas`), `src/engine/bitmapCache.ts` (mask bitmap LRU cache with blob-identity invalidation), `src/engine/exporter.ts`, and `src/components/ExportView.tsx` so painted masks composite live with Chroma Green (`#00FF00`) or Clean Plate and bake into WebCodecs/MediaRecorder MP4 exports.
+  - Refactored `src/App.tsx`, `src/components/EditorView.tsx`, `src/components/Filmstrip.tsx`, and `src/index.css` to Option B's responsive **Floating Studio Pill** layout: ultra-minimal 46px single-line top bar with inline frame/fps readout, aspect-locked stage frame with zero floating HUD overlays, responsive Floating Studio Pill (single floating bar `>= 720px`, 2-row capsule beneath stage `< 720px`), and slim bottom scrub strip with inline round Play button.
+  - Implemented interactive per-frame rig masking in `EditorView.tsx`: Erase/Restore brush directly on the stage canvas (`touch-action: none`), adjustable brush size with preview dot, per-frame Undo stack (`Cmd/Ctrl+Z` + Undo button), Carry mask to next frame, and Clear mask in the filmstrip frame menu.
+  - Verified `npm run typecheck`, `npm run test` (10/10), `npm run build`, and headless Chromium 390×844 mobile layout checks across all 5 tools (`mask`, `onion`, `align`, `polish`, `timing`) with zero horizontal overflow (`scrollWidth === 390`).
+- **Gotchas / Decisions**:
+  - Default `maskFillMode` is `'chroma-green'` so Chroma Green punch-out works immediately with zero setup; selecting `'clean-plate'` before a clean plate is set safely avoids painting green over the frame and shows a toast hint.
+- **Next steps**:
+  - Step 3: Add Clean Plate support (pick frame as clean plate + Auto-brew median clean plate in `src/engine/cleanPlate.ts`).
+  - Step 4: Add short video clip ingest (`video/mp4`, `video/quicktime`, `video/webm`) in `src/engine/imageIngest.ts`.
+
+## 2026-12-19 — Clean Plate Support & Short Video Clip Ingest (Steps 3 & 4)
+- **Agent**: Antigravity
+- **Summary of changes**:
+  - Added `src/engine/cleanPlate.ts` (`renderFrameAsCleanPlate`, `brewMedianCleanPlate`, `computeMedianPixels`, `selectSampleIndices`) + Vitest unit tests (`src/engine/cleanPlate.test.ts`) to create clean plates either from any selected frame (preserving alignment/deflicker) or by auto-brewing a per-channel temporal median across up to 21 evenly spaced frames.
+  - Wired Clean Plate actions into `App.tsx`, `EditorView.tsx` (inline setup bar when `Clean plate` mode has no plate yet, plus stud indicator dot when loaded), `Filmstrip.tsx` ("Clean plate" and "Auto-brew" in the active-frame popover), and `CaptureView.tsx` ("Plate" shutter button to capture an empty set directly without adding to the timeline).
+  - Extended `src/engine/imageIngest.ts` with `isVideoFile`, `computeVideoSampleTimestamps`, and `ingestVideoFile` (client-side `<video>` + `<canvas>` seek loop sampling at project FPS, capped at 300 frames, 1080p max edge + 240px thumbnails) + unit tests in `src/engine/imageIngest.test.ts`.
+  - Updated `App.tsx` file picker (`accept="image/*,video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm"`) and `handleImportFiles` to ingest photos and short video clips together.
+  - Verified `npm run typecheck`, `npm run test` (14/14 across 6 suites), and `npm run build` all pass.
+- **Gotchas / Decisions**:
+  - Capped video clip extraction at 300 frames per clip (25s at 12fps) with explicit `<video>` src teardown to keep mobile Safari memory safe.
+- **Next steps**:
+  - Test end-to-end on real stop-motion footage (import clip -> auto-brew clean plate or chroma-green mask -> export MP4).

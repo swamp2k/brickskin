@@ -94,26 +94,43 @@ export function ExportView({
         await cache.load(frames[i]);
         if (cancelled) return;
       }
+      await cache.loadMask(frames[idx]);
+      if (cancelled) return;
 
-      const canvas = previewCanvasRef.current;
-      if (!canvas) return;
-      const previewSize = computeCanvasSize(frames, project.aspectRatio, 720);
-      canvas.width = previewSize.width;
-      canvas.height = previewSize.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+      const cleanPlateBitmap = project.cleanPlateBlob
+        ? await createImageBitmap(project.cleanPlateBlob)
+        : null;
+      if (cancelled) {
+        cleanPlateBitmap?.close();
+        return;
+      }
 
-      composeFrameToCanvas(ctx, previewSize.width, previewSize.height, {
-        frames,
-        activeIndex: idx,
-        getBitmap: (f) => cache.getSync(f.id),
-        onion: project.bakeOnion
-          ? { ...project.onion, enabled: true, nextCount: 0 }
-          : { ...project.onion, enabled: false },
-        forExport: true,
-        fit: project.aspectRatio === 'auto' ? 'contain' : 'cover',
-        deflickerStrength: project.deflickerStrength ?? 1,
-      });
+      try {
+        const canvas = previewCanvasRef.current;
+        if (!canvas) return;
+        const previewSize = computeCanvasSize(frames, project.aspectRatio, 720);
+        canvas.width = previewSize.width;
+        canvas.height = previewSize.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        composeFrameToCanvas(ctx, previewSize.width, previewSize.height, {
+          frames,
+          activeIndex: idx,
+          getBitmap: (f) => cache.getSync(f.id),
+          getMask: (f) => cache.getMaskSync(f.id, f.maskBlob),
+          maskFillMode: project.maskFillMode ?? 'chroma-green',
+          cleanPlateBitmap,
+          onion: project.bakeOnion
+            ? { ...project.onion, enabled: true, nextCount: 0 }
+            : { ...project.onion, enabled: false },
+          forExport: true,
+          fit: project.aspectRatio === 'auto' ? 'contain' : 'cover',
+          deflickerStrength: project.deflickerStrength ?? 1,
+        });
+      } finally {
+        cleanPlateBitmap?.close();
+      }
     };
 
     drawPreview().finally(() => cache.clear());
@@ -127,6 +144,8 @@ export function ExportView({
     project.bakeOnion,
     project.onion,
     project.deflickerStrength,
+    project.maskFillMode,
+    project.cleanPlateBlob,
   ]);
 
   const handleRender = async () => {
@@ -146,6 +165,8 @@ export function ExportView({
         bakeOnion: project.bakeOnion,
         smoothingMode,
         deflickerStrength: project.deflickerStrength ?? 1,
+        maskFillMode: project.maskFillMode ?? 'chroma-green',
+        cleanPlateBlob: project.cleanPlateBlob,
         signal: controller.signal,
         onProgress: (completed, total, status) => {
           setProgress({ completed, total, status });

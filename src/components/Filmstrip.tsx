@@ -3,10 +3,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Eraser,
+  Image as ImageIcon,
   ImagePlus,
   Minus,
+  Pause,
+  Play,
   Plus,
-  SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -15,12 +19,17 @@ import type { FrameRecord } from '../types';
 interface FilmstripProps {
   frames: FrameRecord[];
   activeIndex: number;
+  isPlaying: boolean;
+  onTogglePlay: () => void;
   onSelect: (index: number) => void;
   onImportClick: () => void;
   onMove: (from: number, to: number) => void;
   onDuplicate: (index: number) => void;
   onDelete: (frameId: string) => void;
   onChangeHold: (frameId: string, hold: number) => void;
+  onClearMask?: (frameId: string) => void;
+  onUseAsCleanPlate?: (frame: FrameRecord) => void;
+  onAutoBrewCleanPlate?: () => void;
 }
 
 function isTransformed(frame: FrameRecord): boolean {
@@ -31,12 +40,17 @@ function isTransformed(frame: FrameRecord): boolean {
 export function Filmstrip({
   frames,
   activeIndex,
+  isPlaying,
+  onTogglePlay,
   onSelect,
   onImportClick,
   onMove,
   onDuplicate,
   onDelete,
   onChangeHold,
+  onClearMask,
+  onUseAsCleanPlate,
+  onAutoBrewCleanPlate,
 }: FilmstripProps) {
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -76,10 +90,10 @@ export function Filmstrip({
   }, [activeFrame, menuOpen]);
 
   return (
-    <div className="relative shrink-0 border-t border-hairline bg-mat">
+    <footer className="safe-bottom relative shrink-0 border-t border-hairline bg-slate-abs">
       {/* On-demand Frame Action Popover (opens when tapping active thumbnail) */}
       {menuOpen && activeFrame && (
-        <div className="absolute inset-x-2.5 bottom-full z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-hairline bg-slate-abs/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
+        <div className="absolute inset-x-3 bottom-full z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-hairline bg-slate-abs/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
           {/* Reorder + Frame # */}
           <div className="flex items-center gap-1">
             <button
@@ -103,7 +117,7 @@ export function Filmstrip({
               <ChevronRight className="h-4 w-4" />
             </button>
             <span className="ml-1 font-mono tabular-nums text-muted-ink">
-              #{activeIndex + 1}
+              #{String(activeIndex + 1).padStart(2, '0')}
             </span>
           </div>
 
@@ -121,7 +135,7 @@ export function Filmstrip({
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-[2.4ch] text-center font-mono font-semibold tabular-nums text-stud">
+            <span className="min-w-[2.4ch] text-center font-mono font-semibold tabular-nums text-chalk">
               {activeFrame.hold}x
             </span>
             <button
@@ -137,8 +151,50 @@ export function Filmstrip({
             </button>
           </div>
 
-          {/* Duplicate, Delete, Close */}
+          {/* Use as clean plate, Clear mask, Duplicate, Delete, Close */}
           <div className="flex items-center gap-1">
+            {onUseAsCleanPlate && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUseAsCleanPlate(activeFrame);
+                  setMenuOpen(false);
+                }}
+                className="flex h-8 items-center gap-1 rounded-lg bg-keycap px-2 text-xs text-chalk active:scale-95"
+                title="Use this frame as clean plate"
+              >
+                <ImageIcon className="h-3.5 w-3.5 text-stud" />
+                <span>Clean plate</span>
+              </button>
+            )}
+            {onAutoBrewCleanPlate && frames.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onAutoBrewCleanPlate();
+                  setMenuOpen(false);
+                }}
+                className="flex h-8 items-center gap-1 rounded-lg bg-keycap px-2 text-xs text-chalk active:scale-95"
+                title="Auto-brew median clean plate from all frames"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-brick" />
+                <span>Auto-brew</span>
+              </button>
+            )}
+            {activeFrame.maskBlob && onClearMask && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearMask(activeFrame.id);
+                  setMenuOpen(false);
+                }}
+                className="flex h-8 items-center gap-1 rounded-lg bg-keycap px-2 text-xs text-chalk active:scale-95"
+                title="Clear mask on this frame"
+              >
+                <Eraser className="h-3.5 w-3.5 text-chroma" />
+                <span>Clear mask</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onDuplicate(activeIndex)}
@@ -172,71 +228,94 @@ export function Filmstrip({
         </div>
       )}
 
-      {/* Single-Row Horizontal Filmstrip */}
-      <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-3 py-2.5">
-        {frames.map((frame, index) => {
-          const selected = index === activeIndex;
-          const url = thumbUrls.get(frame.id);
-          return (
-            <button
-              key={frame.id}
-              ref={selected ? activeRef : null}
-              type="button"
-              onClick={() => {
-                if (selected) {
-                  setMenuOpen((o) => !o);
-                } else {
-                  setMenuOpen(false);
-                  onSelect(index);
-                }
-              }}
-              className={`relative h-14 w-[74px] shrink-0 overflow-hidden rounded-lg border-2 transition ${
-                selected
-                  ? 'border-stud ring-2 ring-stud/25'
-                  : 'border-hairline opacity-75 hover:opacity-100'
-              }`}
-              title={selected ? 'Tap again for frame options' : `Frame ${index + 1}`}
-            >
-              {url && (
-                <img
-                  src={url}
-                  alt={`Frame ${index + 1}`}
-                  className="h-full w-full object-cover"
-                  draggable={false}
-                />
-              )}
-              <span className="absolute bottom-0.5 left-0.5 rounded bg-mat/80 px-1 font-mono text-[10px] tabular-nums text-chalk">
-                {index + 1}
-              </span>
-              {selected && (
-                <span className="absolute right-0.5 bottom-0.5 flex h-4 w-4 items-center justify-center rounded bg-stud text-mat">
-                  <SlidersHorizontal className="h-2.5 w-2.5" />
-                </span>
-              )}
-              {frame.hold > 1 && (
-                <span className="absolute top-0.5 right-0.5 rounded bg-stud px-1 font-mono text-[10px] font-bold text-mat">
-                  {frame.hold}x
-                </span>
-              )}
-              {isTransformed(frame) && (
-                <span
-                  className="absolute top-1 left-1 h-1.5 w-1.5 rounded-full bg-reg"
-                  title="Aligned"
-                />
-              )}
-            </button>
-          );
-        })}
-
+      {/* Slim Bottom Scrub Strip with inline round Play button (Option B) */}
+      <div className="flex h-[76px] items-center gap-2.5 px-3.5 py-2">
         <button
           type="button"
-          onClick={onImportClick}
-          className="flex h-14 w-[74px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed border-hairline bg-slate-abs/60 text-muted-ink transition hover:border-stud/70 hover:text-stud active:scale-95"
+          onClick={() => {
+            setMenuOpen(false);
+            onTogglePlay();
+          }}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brick text-white shadow-md shadow-brick/30 transition hover:brightness-110 active:scale-95"
+          aria-label={isPlaying ? 'Pause' : 'Play'}
+          title={isPlaying ? 'Pause' : 'Play'}
         >
-          <ImagePlus className="h-4 w-4" />
-          <span className="text-[10px] font-medium">Add</span>
+          {isPlaying ? (
+            <Pause className="h-4 w-4 fill-current" />
+          ) : (
+            <Play className="ml-0.5 h-4 w-4 fill-current" />
+          )}
         </button>
+
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+          {frames.map((frame, index) => {
+            const selected = index === activeIndex;
+            const url = thumbUrls.get(frame.id);
+            return (
+              <button
+                key={frame.id}
+                ref={selected ? activeRef : null}
+                type="button"
+                onClick={() => {
+                  if (selected) {
+                    setMenuOpen((o) => !o);
+                  } else {
+                    setMenuOpen(false);
+                    onSelect(index);
+                  }
+                }}
+                className={`relative h-[60px] aspect-video shrink-0 overflow-hidden rounded-[7px] border-2 bg-mat p-0 transition ${
+                  selected
+                    ? 'border-brick'
+                    : 'border-transparent opacity-80 hover:opacity-100'
+                }`}
+                title={selected ? 'Tap again for frame options' : `Frame ${index + 1}`}
+              >
+                {url && (
+                  <img
+                    src={url}
+                    alt={`Frame ${index + 1}`}
+                    className="block h-full w-full object-cover"
+                    draggable={false}
+                  />
+                )}
+                <span
+                  className="absolute bottom-1 left-1.5 font-mono text-[11px] font-semibold tabular-nums text-white"
+                  style={{ textShadow: '0 1px 3px rgba(0,0,0,0.9)' }}
+                >
+                  {String(index + 1).padStart(2, '0')}
+                </span>
+                {frame.hold > 1 && (
+                  <span className="absolute top-1 right-1 rounded bg-mat/85 px-1 font-mono text-[10px] font-semibold text-chalk">
+                    {frame.hold}x
+                  </span>
+                )}
+                {frame.maskBlob && (
+                  <span
+                    className="absolute bottom-1.5 right-1.5 h-2 w-2 rounded-full bg-chroma ring-1 ring-black/60"
+                    title="Masked"
+                  />
+                )}
+                {isTransformed(frame) && (
+                  <span
+                    className="absolute top-1 left-1 h-1.5 w-1.5 rounded-full bg-reg"
+                    title="Aligned"
+                  />
+                )}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={onImportClick}
+            className="flex h-[60px] aspect-video shrink-0 flex-col items-center justify-center gap-0.5 rounded-[7px] border border-dashed border-hairline bg-mat/70 text-muted-ink transition hover:border-brick/70 hover:text-chalk active:scale-95"
+          >
+            <ImagePlus className="h-4 w-4" />
+            <span className="text-[10px] font-medium">Add</span>
+          </button>
+        </div>
       </div>
-    </div>
+    </footer>
   );
 }
