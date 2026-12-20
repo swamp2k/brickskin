@@ -92,3 +92,10 @@
   - Implemented a 25-step global project undo stack in `src/App.tsx` (snapshot of project settings + full frame list + active index, referencing immutable Blobs without duplicating binary bytes in RAM) covering mask strokes, SAM2 previews/tracks, clean plate changes, transforms, stabilize/deflicker, frame reorder/duplicate/delete/hold/import/capture, and project settings (with 650ms coalescing for continuous slider/drag edits).
   - Added a persistent **Undo** button in the top bar + global `Cmd/Ctrl+Z` shortcut, and removed the separate mask-local undo stack/button from `src/components/EditorView.tsx`.
   - Verified `npm run typecheck`, `npm run test` (14/14), and `npm run build` pass.
+
+## 2026-12-20 — Public README, Installation Guide & Repo Polish
+- **Agent**: Antigravity
+- **Summary of changes**:
+  - Updated `README.md` with a plain-English overview, full feature summary (rig masking, Chroma Green, Clean Plate + Auto-brew, video ingest, Global Undo, optional SAM2.1 GPU object tracking), and copy-pasteable installation/self-hosting instructions for both the static PWA and the `ghcr.io/swamp2k/brickskin-sam:latest` Docker/Unraid container.
+  - Documented the SAM2.1 Tiny (Pascal 4 GB VRAM) and Global Undo architecture decisions in `docs/DECISIONS.md`.
+  - Verified both `https://github.com/swamp2k/brickskin` and `ghcr.io/swamp2k/brickskin-sam:latest` are publicly accessible and updated the GitHub repo description and homepage URL.
