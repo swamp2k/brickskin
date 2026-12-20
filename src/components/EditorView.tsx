@@ -12,7 +12,6 @@ import {
   RotateCcw,
   RotateCw,
   Sparkles,
-  Undo2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -84,8 +83,6 @@ const SMOOTH_MODES: Array<{ value: SmoothingMode; label: string }> = [
   { value: 'flow-2x', label: 'Flow' },
 ];
 
-const MAX_UNDO_PER_FRAME = 15;
-
 function canvasHasOpaquePixels(canvas: HTMLCanvasElement): boolean {
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
@@ -141,7 +138,6 @@ export function EditorView({
   // Live offscreen mask canvas for 60fps brush painting on the active frame
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maskFrameIdRef = useRef<string | null>(null);
-  const undoStacksRef = useRef<Map<string, ImageData[]>>(new Map());
   const cleanPlateBitmapRef = useRef<ImageBitmap | null>(null);
 
   const [activeTool, setActiveTool] = useState<ToolTab>('mask');
@@ -150,7 +146,6 @@ export function EditorView({
   const [trackPointLabel, setTrackPointLabel] = useState<1 | 0>(1);
   const [trackPoints, setTrackPoints] = useState<SamPoint[]>([]);
   const [trackPreviewVerified, setTrackPreviewVerified] = useState(false);
-  const [undoDepth, setUndoDepth] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [nudgeStep, setNudgeStep] = useState<1 | 5>(1);
   const [renderTick, setRenderTick] = useState(0);
@@ -255,13 +250,11 @@ export function EditorView({
     if (!activeFrame) {
       mctx.clearRect(0, 0, mc.width, mc.height);
       maskFrameIdRef.current = null;
-      setUndoDepth(0);
       return;
     }
 
     const frameId = activeFrame.id;
     maskFrameIdRef.current = frameId;
-    setUndoDepth(undoStacksRef.current.get(frameId)?.length ?? 0);
 
     // Don't clobber the live canvas mid-stroke
     if (paintingRef.current) return;
@@ -413,48 +406,12 @@ export function EditorView({
     [onUpdateFrameMask],
   );
 
-  const handleUndoMask = useCallback(() => {
-    if (!activeFrame) return;
-    const stack = undoStacksRef.current.get(activeFrame.id);
-    if (!stack || stack.length === 0) return;
-    const snap = stack.pop();
-    if (!snap) return;
-    setUndoDepth(stack.length);
-
-    const mc = ensureMaskCanvas(canvasSize.width, canvasSize.height);
-    const mctx = mc.getContext('2d');
-    if (!mctx) return;
-    mctx.clearRect(0, 0, mc.width, mc.height);
-    if (snap.width === mc.width && snap.height === mc.height) {
-      mctx.putImageData(snap, 0, 0);
-    }
-    drawStageNow();
-    void persistActiveMask(activeFrame.id);
-  }, [activeFrame, canvasSize.width, canvasSize.height, drawStageNow, ensureMaskCanvas, persistActiveMask]);
-
-  // Keyboard shortcut: Cmd/Ctrl+Z for mask undo
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && activeTool === 'mask') {
-        e.preventDefault();
-        handleUndoMask();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTool, handleUndoMask]);
-
   const handleClearFrameMask = useCallback(
     (frameId: string) => {
       if (activeFrame?.id === frameId && maskCanvasRef.current) {
         const mc = maskCanvasRef.current;
         const mctx = mc.getContext('2d');
         if (mctx) {
-          const stack = undoStacksRef.current.get(frameId) ?? [];
-          stack.push(mctx.getImageData(0, 0, mc.width, mc.height));
-          if (stack.length > MAX_UNDO_PER_FRAME) stack.shift();
-          undoStacksRef.current.set(frameId, stack);
-          setUndoDepth(stack.length);
           mctx.clearRect(0, 0, mc.width, mc.height);
         }
         drawStageNow();
@@ -527,15 +484,7 @@ export function EditorView({
     }
 
     if (activeTool === 'mask') {
-      const mc = ensureMaskCanvas(canvasSize.width, canvasSize.height);
-      const mctx = mc.getContext('2d');
-      if (mctx) {
-        const stack = undoStacksRef.current.get(activeFrame.id) ?? [];
-        stack.push(mctx.getImageData(0, 0, mc.width, mc.height));
-        if (stack.length > MAX_UNDO_PER_FRAME) stack.shift();
-        undoStacksRef.current.set(activeFrame.id, stack);
-        setUndoDepth(stack.length);
-      }
+      ensureMaskCanvas(canvasSize.width, canvasSize.height);
       paintingRef.current = true;
       maskFrameIdRef.current = activeFrame.id;
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -785,29 +734,17 @@ export function EditorView({
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1">
-                  {activeFrame?.maskBlob && activeIndex < frames.length - 1 && (
-                    <button
-                      type="button"
-                      onClick={handleCarryToNext}
-                      className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-hairline bg-mat text-muted-ink transition hover:bg-keycap hover:text-chalk active:scale-95"
-                      title="Carry mask to next frame"
-                      aria-label="Carry mask to next frame"
-                    >
-                      <CopyPlus className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                {activeFrame?.maskBlob && activeIndex < frames.length - 1 && (
                   <button
                     type="button"
-                    disabled={undoDepth === 0}
-                    onClick={handleUndoMask}
-                    className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-hairline bg-mat text-muted-ink transition hover:bg-keycap hover:text-chalk active:scale-95 disabled:opacity-35"
-                    title="Undo stroke"
-                    aria-label="Undo stroke"
+                    onClick={handleCarryToNext}
+                    className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-hairline bg-mat text-muted-ink transition hover:bg-keycap hover:text-chalk active:scale-95"
+                    title="Carry mask to next frame"
+                    aria-label="Carry mask to next frame"
                   >
-                    <Undo2 className="h-3.5 w-3.5" />
+                    <CopyPlus className="h-3.5 w-3.5" />
                   </button>
-                </div>
+                )}
               </div>
 
               <span className="hidden h-[18px] w-px bg-hairline min-[720px]:block" />

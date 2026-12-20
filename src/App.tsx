@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ImagePlus, PanelLeft } from 'lucide-react';
+import { ImagePlus, PanelLeft, Undo2 } from 'lucide-react';
 import {
   DEFAULT_TRANSFORM,
   type AppMode,
@@ -20,6 +20,7 @@ import {
   getProjectFrames,
   listProjects,
   reorderFrames,
+  restoreProjectState,
   updateFrame,
   updateProject,
 } from './db/storage';
@@ -50,6 +51,24 @@ import { CaptureView } from './components/CaptureView';
 import { ExportView } from './components/ExportView';
 import { ProjectDrawer } from './components/ProjectDrawer';
 
+const MAX_UNDO_HISTORY = 25;
+
+interface ProjectSnapshot {
+  project: Pick<
+    ProjectRecord,
+    | 'fps'
+    | 'aspectRatio'
+    | 'onion'
+    | 'bakeOnion'
+    | 'smoothingMode'
+    | 'deflickerStrength'
+    | 'cleanPlateBlob'
+    | 'maskFillMode'
+  >;
+  frames: FrameRecord[];
+  activeIndex: number;
+}
+
 export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -59,6 +78,11 @@ export function App() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [mode, setMode] = useState<AppMode>('editor');
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Global project undo stack (covers masks, transforms, frames, clean plate, tracking, settings)
+  const undoStackRef = useRef<ProjectSnapshot[]>([]);
+  const lastUndoCoalesceRef = useRef<{ key: string; at: number } | null>(null);
+  const [undoCount, setUndoCount] = useState(0);
 
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
@@ -131,9 +155,12 @@ export function App() {
     };
   }, []);
 
-  // Load frames whenever active project changes
+  // Load frames and clear undo history whenever active project changes
   useEffect(() => {
     if (!activeProjectId) return;
+    undoStackRef.current = [];
+    lastUndoCoalesceRef.current = null;
+    setUndoCount(0);
     let cancelled = false;
     getProjectFrames(activeProjectId).then((loaded) => {
       if (cancelled) return;
@@ -145,14 +172,94 @@ export function App() {
     };
   }, [activeProjectId]);
 
+  const pushUndoSnapshot = useCallback(
+    (coalesceKey?: string) => {
+      if (!activeProject) return;
+      const now = Date.now();
+      if (
+        coalesceKey &&
+        lastUndoCoalesceRef.current &&
+        lastUndoCoalesceRef.current.key === coalesceKey &&
+        now - lastUndoCoalesceRef.current.at < 650
+      ) {
+        lastUndoCoalesceRef.current.at = now;
+        return;
+      }
+      lastUndoCoalesceRef.current = coalesceKey ? { key: coalesceKey, at: now } : null;
+
+      const snapshot: ProjectSnapshot = {
+        project: {
+          fps: activeProject.fps,
+          aspectRatio: activeProject.aspectRatio,
+          onion: { ...activeProject.onion },
+          bakeOnion: activeProject.bakeOnion,
+          smoothingMode: activeProject.smoothingMode,
+          deflickerStrength: activeProject.deflickerStrength,
+          cleanPlateBlob: activeProject.cleanPlateBlob,
+          maskFillMode: activeProject.maskFillMode,
+        },
+        frames: frames.map((f) => ({ ...f, transform: { ...f.transform } })),
+        activeIndex,
+      };
+      undoStackRef.current.push(snapshot);
+      if (undoStackRef.current.length > MAX_UNDO_HISTORY) {
+        undoStackRef.current.shift();
+      }
+      setUndoCount(undoStackRef.current.length);
+    },
+    [activeProject, frames, activeIndex],
+  );
+
+  const handleGlobalUndo = useCallback(async () => {
+    if (!activeProjectId) return;
+    const snap = undoStackRef.current.pop();
+    if (!snap) return;
+    lastUndoCoalesceRef.current = null;
+    setUndoCount(undoStackRef.current.length);
+
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === activeProjectId
+          ? { ...p, ...snap.project, updatedAt: Date.now() }
+          : p,
+      ),
+    );
+    setFrames(snap.frames);
+    setActiveIndex(
+      snap.frames.length > 0
+        ? Math.max(0, Math.min(snap.activeIndex, snap.frames.length - 1))
+        : 0,
+    );
+    await restoreProjectState(activeProjectId, snap.project, snap.frames);
+  }, [activeProjectId]);
+
+  // Global Cmd/Ctrl+Z shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        if (undoStackRef.current.length > 0) {
+          e.preventDefault();
+          void handleGlobalUndo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleGlobalUndo]);
+
   const refreshProjects = useCallback(async () => {
     const updated = await listProjects();
     setProjects(updated);
   }, []);
 
   const handleUpdateProject = useCallback(
-    async (patch: Partial<ProjectRecord>) => {
+    async (patch: Partial<ProjectRecord>, options?: { skipUndo?: boolean }) => {
       if (!activeProjectId) return;
+      if (!options?.skipUndo) {
+        pushUndoSnapshot('project-settings');
+      }
       setProjects((prev) =>
         prev.map((p) =>
           p.id === activeProjectId ? { ...p, ...patch, updatedAt: Date.now() } : p,
@@ -160,7 +267,7 @@ export function App() {
       );
       await updateProject(activeProjectId, patch);
     },
-    [activeProjectId],
+    [activeProjectId, pushUndoSnapshot],
   );
 
   const handleUpdateOnion = useCallback(
@@ -209,6 +316,7 @@ export function App() {
         }
       }
       if (ingested.length > 0) {
+        pushUndoSnapshot();
         const updated = await addFrames(activeProjectId, ingested);
         setFrames(updated);
         setActiveIndex(updated.length - 1);
@@ -224,35 +332,39 @@ export function App() {
   const handleCapturedFrame = useCallback(
     async (shot: IngestedFrame) => {
       if (!activeProjectId) return;
+      pushUndoSnapshot();
       const updated = await addFrames(activeProjectId, [shot]);
       setFrames(updated);
       setActiveIndex(updated.length - 1);
     },
-    [activeProjectId],
+    [activeProjectId, pushUndoSnapshot],
   );
 
   const handleUndoLastCapture = useCallback(async () => {
     if (!activeProjectId || frames.length === 0) return;
+    pushUndoSnapshot();
     const last = frames[frames.length - 1];
     const updated = await deleteFrame(activeProjectId, last.id);
     setFrames(updated);
     setActiveIndex(Math.max(0, updated.length - 1));
-  }, [activeProjectId, frames]);
+  }, [activeProjectId, frames, pushUndoSnapshot]);
 
   const handleUpdateFrameTransform = useCallback(
     (frameId: string, transform: FrameTransform) => {
+      pushUndoSnapshot(`transform-${frameId}`);
       setFrames((prev) =>
         prev.map((f) => (f.id === frameId ? { ...f, transform } : f)),
       );
       void updateFrame(frameId, { transform });
     },
-    [],
+    [pushUndoSnapshot],
   );
 
   const handleApplyTransformToFollowing = useCallback(
     (fromIndex: number, transform: FrameTransform) => {
       const targetIds = frames.slice(fromIndex + 1).map((f) => f.id);
       if (targetIds.length === 0) return;
+      pushUndoSnapshot();
       setFrames((prev) =>
         prev.map((f, idx) =>
           idx > fromIndex ? { ...f, transform: { ...transform } } : f,
@@ -262,52 +374,62 @@ export function App() {
         targetIds.map((id) => ({ id, transform: { ...transform } })),
       );
     },
-    [frames],
+    [frames, pushUndoSnapshot],
   );
 
   const handleMoveFrame = useCallback(
     async (from: number, to: number) => {
       if (!activeProjectId) return;
+      pushUndoSnapshot();
       const updated = await reorderFrames(activeProjectId, from, to);
       setFrames(updated);
       setActiveIndex(to);
     },
-    [activeProjectId],
+    [activeProjectId, pushUndoSnapshot],
   );
 
   const handleDuplicateFrame = useCallback(
     async (index: number) => {
       if (!activeProjectId) return;
+      pushUndoSnapshot();
       const updated = await duplicateFrame(activeProjectId, index);
       setFrames(updated);
       setActiveIndex(Math.min(updated.length - 1, index + 1));
     },
-    [activeProjectId],
+    [activeProjectId, pushUndoSnapshot],
   );
 
   const handleDeleteFrame = useCallback(
     async (frameId: string) => {
       if (!activeProjectId) return;
+      pushUndoSnapshot();
       const updated = await deleteFrame(activeProjectId, frameId);
       setFrames(updated);
       setActiveIndex((cur) => Math.max(0, Math.min(cur, updated.length - 1)));
     },
-    [activeProjectId],
+    [activeProjectId, pushUndoSnapshot],
   );
 
-  const handleChangeHold = useCallback((frameId: string, hold: number) => {
-    setFrames((prev) => prev.map((f) => (f.id === frameId ? { ...f, hold } : f)));
-    void updateFrame(frameId, { hold });
-  }, []);
+  const handleChangeHold = useCallback(
+    (frameId: string, hold: number) => {
+      pushUndoSnapshot(`hold-${frameId}`);
+      setFrames((prev) => prev.map((f) => (f.id === frameId ? { ...f, hold } : f)));
+      void updateFrame(frameId, { hold });
+    },
+    [pushUndoSnapshot],
+  );
 
   const handleUpdateFrameMask = useCallback(
-    (frameId: string, maskBlob: Blob | undefined) => {
+    (frameId: string, maskBlob: Blob | undefined, options?: { skipUndo?: boolean }) => {
+      if (!options?.skipUndo) {
+        pushUndoSnapshot();
+      }
       setFrames((prev) =>
         prev.map((f) => (f.id === frameId ? { ...f, maskBlob } : f)),
       );
       void updateFrame(frameId, { maskBlob });
     },
-    [],
+    [pushUndoSnapshot],
   );
 
   const handleCarryMaskForward = useCallback(
@@ -317,13 +439,14 @@ export function App() {
           ? frames.slice(fromIndex + 1, fromIndex + 1 + count)
           : frames.slice(fromIndex + 1);
       if (slice.length === 0) return;
+      pushUndoSnapshot();
       const targetIds = new Set(slice.map((f) => f.id));
       setFrames((prev) =>
         prev.map((f) => (targetIds.has(f.id) ? { ...f, maskBlob } : f)),
       );
       void bulkUpdateMasks(slice.map((f) => ({ id: f.id, maskBlob })));
     },
-    [frames],
+    [frames, pushUndoSnapshot],
   );
 
   const handleAutoStabilize = useCallback(async () => {
@@ -335,6 +458,7 @@ export function App() {
         onProgress: (done, total) =>
           setProcessingStatus(`Stabilizing frame ${done}/${total}…`),
       });
+      pushUndoSnapshot();
       const map = new Map(res.updates.map((u) => [u.id, u.transform]));
       setFrames((prev) =>
         prev.map((f) => ({ ...f, transform: map.get(f.id) ?? f.transform })),
@@ -350,13 +474,14 @@ export function App() {
       );
       window.setTimeout(() => setProcessingStatus(null), 3000);
     }
-  }, [frames]);
+  }, [frames, pushUndoSnapshot]);
 
   const handleResetStabilize = useCallback(async () => {
+    pushUndoSnapshot();
     const updates = frames.map((f) => ({ id: f.id, transform: { ...DEFAULT_TRANSFORM } }));
     setFrames((prev) => prev.map((f) => ({ ...f, transform: { ...DEFAULT_TRANSFORM } })));
     await bulkUpdateTransforms(updates);
-  }, [frames]);
+  }, [frames, pushUndoSnapshot]);
 
   const handleAutoDeflicker = useCallback(async () => {
     if (frames.length < 2) return;
@@ -365,6 +490,7 @@ export function App() {
       const res = await analyzeDeflicker(frames, (done, total) =>
         setProcessingStatus(`Deflickering frame ${done}/${total}…`),
       );
+      pushUndoSnapshot();
       const map = new Map(res.updates.map((u) => [u.id, u.exposureGain]));
       setFrames((prev) =>
         prev.map((f) => ({ ...f, exposureGain: map.get(f.id) ?? 1 })),
@@ -378,13 +504,14 @@ export function App() {
       );
       window.setTimeout(() => setProcessingStatus(null), 3000);
     }
-  }, [frames]);
+  }, [frames, pushUndoSnapshot]);
 
   const handleResetDeflicker = useCallback(async () => {
+    pushUndoSnapshot();
     const updates = frames.map((f) => ({ id: f.id, exposureGain: 1 }));
     setFrames((prev) => prev.map((f) => ({ ...f, exposureGain: 1 })));
     await bulkUpdateExposureGains(updates);
-  }, [frames]);
+  }, [frames, pushUndoSnapshot]);
 
   const handleUseFrameAsCleanPlate = useCallback(
     async (frame: FrameRecord) => {
@@ -399,7 +526,11 @@ export function App() {
           activeProject.aspectRatio === 'auto' ? 'contain' : 'cover',
           activeProject.deflickerStrength ?? 1,
         );
-        await handleUpdateProject({ cleanPlateBlob: blob, maskFillMode: 'clean-plate' });
+        pushUndoSnapshot();
+        await handleUpdateProject(
+          { cleanPlateBlob: blob, maskFillMode: 'clean-plate' },
+          { skipUndo: true },
+        );
         setProcessingStatus('Clean plate set');
         window.setTimeout(() => setProcessingStatus(null), 2000);
       } catch (err) {
@@ -409,7 +540,7 @@ export function App() {
         window.setTimeout(() => setProcessingStatus(null), 2800);
       }
     },
-    [activeProject, frames, handleUpdateProject],
+    [activeProject, frames, handleUpdateProject, pushUndoSnapshot],
   );
 
   const handleAutoBrewCleanPlate = useCallback(async () => {
@@ -424,7 +555,11 @@ export function App() {
         onProgress: (done, total) =>
           setProcessingStatus(`Brewing clean plate (${done}/${total})…`),
       });
-      await handleUpdateProject({ cleanPlateBlob: blob, maskFillMode: 'clean-plate' });
+      pushUndoSnapshot();
+      await handleUpdateProject(
+        { cleanPlateBlob: blob, maskFillMode: 'clean-plate' },
+        { skipUndo: true },
+      );
       setProcessingStatus('Clean plate brewed');
       window.setTimeout(() => setProcessingStatus(null), 2200);
     } catch (err) {
@@ -433,13 +568,17 @@ export function App() {
       );
       window.setTimeout(() => setProcessingStatus(null), 2800);
     }
-  }, [activeProject, frames, handleUpdateProject]);
+  }, [activeProject, frames, handleUpdateProject, pushUndoSnapshot]);
 
   const handleCapturedCleanPlate = useCallback(
     async (shot: IngestedFrame) => {
-      await handleUpdateProject({ cleanPlateBlob: shot.blob, maskFillMode: 'clean-plate' });
+      pushUndoSnapshot();
+      await handleUpdateProject(
+        { cleanPlateBlob: shot.blob, maskFillMode: 'clean-plate' },
+        { skipUndo: true },
+      );
     },
-    [handleUpdateProject],
+    [handleUpdateProject, pushUndoSnapshot],
   );
 
   const handleSamPreview = useCallback(
@@ -461,9 +600,10 @@ export function App() {
           activeProject.deflickerStrength ?? 1,
           points,
         );
-        handleUpdateFrameMask(frame.id, maskBlob);
+        pushUndoSnapshot();
+        handleUpdateFrameMask(frame.id, maskBlob, { skipUndo: true });
         if (activeProject.maskFillMode === 'clean-plate' && !activeProject.cleanPlateBlob) {
-          await handleUpdateProject({ maskFillMode: 'chroma-green' });
+          await handleUpdateProject({ maskFillMode: 'chroma-green' }, { skipUndo: true });
         }
         setProcessingStatus(null);
         return true;
@@ -481,6 +621,7 @@ export function App() {
       frames,
       handleUpdateFrameMask,
       handleUpdateProject,
+      pushUndoSnapshot,
       samConfig.serverUrl,
       samConfig.token,
       samSignedIn,
@@ -508,6 +649,7 @@ export function App() {
           points,
           (status) => setProcessingStatus(status),
         );
+        pushUndoSnapshot();
         const updates = frames.map((f, idx) => ({
           id: f.id,
           maskBlob: maskBlobs[idx],
@@ -532,6 +674,7 @@ export function App() {
       activeIndex,
       activeProject,
       frames,
+      pushUndoSnapshot,
       samConfig.serverUrl,
       samConfig.token,
       samSignedIn,
@@ -624,23 +767,37 @@ export function App() {
           {activeProject && frames.length > 0 && (
             <span className="shrink-0 font-mono text-xs tabular-nums whitespace-nowrap text-muted-ink">
               {String(Math.min(frames.length, activeIndex + 1)).padStart(2, '0')}/
-              {String(frames.length).padStart(2, '0')} · {activeProject.fps}fps
+              {String(frames.length).padStart(2, '0')}
+              <span className="hidden min-[430px]:inline"> · {activeProject.fps}fps</span>
             </span>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {/* Global Project Undo button */}
+          <button
+            type="button"
+            disabled={undoCount === 0}
+            onClick={() => void handleGlobalUndo()}
+            className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-hairline bg-slate-abs text-chalk transition hover:bg-keycap active:scale-95 disabled:opacity-35 sm:w-auto sm:gap-1 sm:px-2.5"
+            aria-label="Undo last action"
+            title={undoCount > 0 ? `Undo (${undoCount}) · Ctrl+Z` : 'Nothing to undo'}
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            <span className="hidden text-xs font-medium sm:inline">Undo</span>
+          </button>
+
           {mode === 'editor' && (
             <button
               type="button"
               disabled={isImporting}
               onClick={() => fileInputRef.current?.click()}
-              className="flex h-[30px] items-center gap-1 rounded-full border border-hairline bg-slate-abs px-2.5 text-xs font-medium text-chalk transition hover:bg-keycap active:scale-95 disabled:opacity-40"
+              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-hairline bg-slate-abs text-chalk transition hover:bg-keycap active:scale-95 disabled:opacity-40 sm:w-auto sm:gap-1 sm:px-2.5"
               aria-label="Import photos or video"
               title="Import photos or video"
             >
               <ImagePlus className="h-3.5 w-3.5 text-muted-ink" />
-              <span className="hidden sm:inline">Import</span>
+              <span className="hidden text-xs font-medium sm:inline">Import</span>
             </button>
           )}
           {mode !== 'editor' && (

@@ -224,3 +224,20 @@ export async function duplicateFrame(projectId: string, index: number): Promise<
     index,
   );
 }
+
+/**
+ * Atomically restores a project's settings and full frame list (used by Global Undo).
+ */
+export async function restoreProjectState(
+  projectId: string,
+  projectPatch: Partial<Omit<ProjectRecord, 'id' | 'createdAt'>>,
+  frames: FrameRecord[],
+): Promise<void> {
+  await db.transaction('rw', db.projects, db.frames, async () => {
+    await db.projects.update(projectId, { ...projectPatch, updatedAt: Date.now() });
+    await db.frames.where('projectId').equals(projectId).delete();
+    if (frames.length > 0) {
+      await db.frames.bulkPut(frames);
+    }
+  });
+}

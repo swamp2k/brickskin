@@ -84,3 +84,11 @@
   - SAM2 returns removal masks (alpha 255 = background, alpha 0 = kept object) so tracked cutouts plug straight into BrickSkin's existing `maskBlob` + Erase/Restore brush + MP4 exporter with zero compositor changes.
 - **Next steps**:
   - Pull/run `ghcr.io/swamp2k/brickskin-sam:latest` on `tower` with `--gpus all` on port `8795` and route `brickskingpu.jeppesen.cc` in Cloudflare Tunnel.
+
+## 2026-12-20 — Global Project Undo (Replacing Mask-Local Undo)
+- **Agent**: Antigravity
+- **Summary of changes**:
+  - Added atomic `restoreProjectState` transaction helper in `src/db/storage.ts`.
+  - Implemented a 25-step global project undo stack in `src/App.tsx` (snapshot of project settings + full frame list + active index, referencing immutable Blobs without duplicating binary bytes in RAM) covering mask strokes, SAM2 previews/tracks, clean plate changes, transforms, stabilize/deflicker, frame reorder/duplicate/delete/hold/import/capture, and project settings (with 650ms coalescing for continuous slider/drag edits).
+  - Added a persistent **Undo** button in the top bar + global `Cmd/Ctrl+Z` shortcut, and removed the separate mask-local undo stack/button from `src/components/EditorView.tsx`.
+  - Verified `npm run typecheck`, `npm run test` (14/14), and `npm run build` pass.
